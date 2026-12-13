@@ -27,22 +27,65 @@ import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../../services/api";
 
 const API = "/worksphere/api/v1/tickets";
+const MEMBERS_API = "/worksphere/api/v1/members";
 
 const STATUSES = ["Backlog", "To Do", "In Progress", "In Review", "Done"];
 const PRIORITIES = ["Low", "Medium", "High", "Urgent"];
+const TYPES = ["Epic", "Story", "Task", "Bug", "Subtask"];
 
 const getErrorMessage = (error) =>
   error?.response?.data?.message || error?.message || "Something went wrong.";
 
 const getData = (response) => response?.data?.data ?? response?.data ?? {};
 
+const getArray = (response, keys = []) => {
+  const data = getData(response);
+
+  if (Array.isArray(data)) return data;
+
+  for (const key of keys) {
+    if (Array.isArray(data?.[key])) return data[key];
+  }
+
+  return [];
+};
+
+const getTicketField = (ticket, camelCase, snakeCase) =>
+  ticket?.[camelCase] ?? ticket?.[snakeCase];
+
+const getMemberId = (member) =>
+  member?.id || member?.memberId || member?.member_id || member?._id;
+
+const getMemberName = (member) =>
+  member?.name ||
+  member?.fullName ||
+  member?.full_name ||
+  member?.email ||
+  member?.author_email ||
+  "Member";
+
 const formatDate = (date) => {
   if (!date) return "Not set";
-  return new Date(date).toLocaleDateString("en-IN", {
+
+  const parsedDate = new Date(date);
+
+  if (Number.isNaN(parsedDate.getTime())) return "Not set";
+
+  return parsedDate.toLocaleDateString("en-IN", {
     day: "numeric",
     month: "short",
     year: "numeric",
   });
+};
+
+const toDateInputValue = (date) => {
+  if (!date) return "";
+
+  const parsedDate = new Date(date);
+
+  if (Number.isNaN(parsedDate.getTime())) return "";
+
+  return parsedDate.toISOString().slice(0, 10);
 };
 
 const formatFileSize = (bytes = 0) => {
@@ -54,12 +97,13 @@ const formatFileSize = (bytes = 0) => {
 
 const isImage = (file) =>
   file?.fileType?.startsWith("image/") ||
-  /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(file?.fileName || "");
+  /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(file?.fileName || file?.name || "");
 
 const isPdf = (file) =>
-  file?.fileType === "application/pdf" || /\.pdf$/i.test(file?.fileName || "");
+  file?.fileType === "application/pdf" ||
+  /\.pdf$/i.test(file?.fileName || file?.name || "");
 
-const getFileUrl = (file) => file?.fileUrl || file?.url || "";
+const getFileUrl = (file) => file?.fileUrl || file?.file_url || file?.url || "";
 
 function RichEditor({
   value,
@@ -86,12 +130,13 @@ function RichEditor({
           char: "@",
           items: ({ query }) =>
             membersRef.current
-              .filter((member) => {
-                const name =
-                  member.name || member.fullName || member.email || "";
-                return name.toLowerCase().includes(query.toLowerCase());
-              })
+              .filter((member) =>
+                getMemberName(member)
+                  .toLowerCase()
+                  .includes(query.toLowerCase()),
+              )
               .slice(0, 6),
+
           render: () => {
             let element;
             let currentItems = [];
@@ -100,7 +145,52 @@ function RichEditor({
 
             const selectItem = (index) => {
               const item = currentItems[index];
-              if (item) command(item);
+              if (item) command?.(item);
+            };
+
+            const updatePosition = (props) => {
+              const rect = props.clientRect?.();
+
+              if (!rect || !element) return;
+
+              element.style.position = "fixed";
+              element.style.left = `${rect.left}px`;
+              element.style.top = `${rect.bottom + 6}px`;
+            };
+
+            const renderItems = () => {
+              if (!element) return;
+
+              element.innerHTML = "";
+
+              if (!currentItems.length) {
+                const empty = document.createElement("div");
+                empty.className = "px-3 py-2 text-sm text-gray-500";
+                empty.textContent = "No members found";
+                element.appendChild(empty);
+                return;
+              }
+
+              currentItems.forEach((item, index) => {
+                const button = document.createElement("button");
+
+                button.type = "button";
+                button.className =
+                  "block w-full rounded-md px-3 py-2 text-left text-sm hover:bg-gray-100";
+
+                if (index === selectedIndex) {
+                  button.classList.add("bg-gray-100");
+                }
+
+                button.textContent = getMemberName(item);
+
+                button.addEventListener("mousedown", (event) => {
+                  event.preventDefault();
+                  selectItem(index);
+                });
+
+                element.appendChild(button);
+              });
             };
 
             return {
@@ -114,22 +204,31 @@ function RichEditor({
                   "z-50 min-w-52 rounded-lg border border-gray-200 bg-white p-1 shadow-xl";
 
                 document.body.appendChild(element);
+
                 renderItems();
                 updatePosition(props);
               },
+
               onUpdate: (props) => {
                 currentItems = props.items;
                 command = props.command;
                 selectedIndex = 0;
+
                 renderItems();
                 updatePosition(props);
               },
+
               onKeyDown: ({ event }) => {
+                if (!currentItems.length) {
+                  return event.key === "Escape";
+                }
+
                 if (event.key === "ArrowDown") {
                   selectedIndex = (selectedIndex + 1) % currentItems.length;
                   renderItems();
                   return true;
                 }
+
                 if (event.key === "ArrowUp") {
                   selectedIndex =
                     (selectedIndex - 1 + currentItems.length) %
@@ -137,65 +236,37 @@ function RichEditor({
                   renderItems();
                   return true;
                 }
+
                 if (event.key === "Enter") {
                   selectItem(selectedIndex);
                   return true;
                 }
+
                 if (event.key === "Escape") return true;
+
                 return false;
               },
-              onExit: () => element?.remove(),
+
+              onExit: () => {
+                element?.remove();
+                element = null;
+              },
             };
-
-            function updatePosition(props) {
-              const rect = props.clientRect?.();
-              if (!rect || !element) return;
-              element.style.position = "fixed";
-              element.style.left = `${rect.left}px`;
-              element.style.top = `${rect.bottom + 6}px`;
-            }
-
-            function renderItems() {
-              if (!element) return;
-              element.innerHTML = "";
-
-              if (!currentItems.length) {
-                const empty = document.createElement("div");
-                empty.className = "px-3 py-2 text-sm text-gray-500";
-                empty.textContent = "No members found";
-                element.appendChild(empty);
-                return;
-              }
-
-              currentItems.forEach((item, index) => {
-                const button = document.createElement("button");
-                button.type = "button";
-                button.className =
-                  "block w-full rounded-md px-3 py-2 text-left text-sm hover:bg-gray-100";
-                if (index === selectedIndex)
-                  button.classList.add("bg-gray-100");
-
-                const name =
-                  item.name || item.fullName || item.email || "Member";
-                button.textContent = name;
-                button.addEventListener("mousedown", (event) => {
-                  event.preventDefault();
-                  selectItem(index);
-                });
-                element.appendChild(button);
-              });
-            }
           },
         },
       }),
     ],
+
     content: value || "",
+
     onUpdate: ({ editor: currentEditor }) => {
       onChangeRef.current?.(currentEditor.getHTML());
     },
+
     editorProps: {
       attributes: {
-        class: `prose prose-sm max-w-none px-3 py-2 outline-none [&_p]:my-2 [&_ul]:list-disc [&_ol]:list-decimal`,
+        class:
+          "prose prose-sm max-w-none px-3 py-2 outline-none [&_p]:my-2 [&_ul]:list-disc [&_ol]:list-decimal",
         style: `min-height: ${minHeight}`,
       },
     },
@@ -203,7 +274,9 @@ function RichEditor({
 
   useEffect(() => {
     if (!editor || editor.isFocused) return;
+
     const current = editor.getHTML();
+
     if ((value || "") !== current) {
       editor.commands.setContent(value || "", false);
     }
@@ -226,12 +299,14 @@ function RichEditor({
             key={label}
             type="button"
             onClick={action}
-            className="rounded px-2 py-1 text-xs text-gray-600 hover:bg-gray-100"
+            disabled={!editor}
+            className="rounded px-2 py-1 text-xs text-gray-600 hover:bg-gray-100 disabled:opacity-50"
           >
             {label}
           </button>
         ))}
       </div>
+
       <EditorContent editor={editor} />
     </div>
   );
@@ -239,23 +314,16 @@ function RichEditor({
 
 function AttachmentPreview({ file, onRemove, removable = false }) {
   const url = file.previewUrl || getFileUrl(file);
+  const fileName = file.fileName || file.name || "Attachment";
 
   return (
     <div className="group overflow-hidden rounded-lg border border-gray-200 bg-white">
       {isImage(file) && url ? (
         <a href={url} target="_blank" rel="noreferrer">
-          <img
-            src={url}
-            alt={file.fileName}
-            className="h-36 w-full object-cover"
-          />
+          <img src={url} alt={fileName} className="h-36 w-full object-cover" />
         </a>
       ) : isPdf(file) && url ? (
-        <iframe
-          title={file.fileName}
-          src={url}
-          className="h-36 w-full bg-gray-50"
-        />
+        <iframe title={fileName} src={url} className="h-36 w-full bg-gray-50" />
       ) : (
         <div className="flex h-36 items-center justify-center bg-gray-50">
           {isPdf(file) ? (
@@ -269,10 +337,10 @@ function AttachmentPreview({ file, onRemove, removable = false }) {
       <div className="flex items-center gap-2 p-3">
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-gray-800">
-            {file.fileName || file.name}
+            {fileName}
           </p>
           <p className="text-xs text-gray-500">
-            {formatFileSize(file.fileSize || file.size)}
+            {formatFileSize(file.fileSize || file.file_size || file.size)}
           </p>
         </div>
 
@@ -323,6 +391,7 @@ export default function TicketDetails() {
 
   const [editingDescription, setEditingDescription] = useState(false);
   const [description, setDescription] = useState("");
+
   const [showSprintForm, setShowSprintForm] = useState(false);
   const [sprintForm, setSprintForm] = useState({
     name: "",
@@ -331,6 +400,9 @@ export default function TicketDetails() {
     endDate: "",
   });
   const [creatingSprint, setCreatingSprint] = useState(false);
+
+  const [selectedAssigneeIds, setSelectedAssigneeIds] = useState([]);
+  const [updatingAssignees, setUpdatingAssignees] = useState(false);
 
   const organization = useMemo(() => {
     try {
@@ -343,61 +415,97 @@ export default function TicketDetails() {
   const fetchTicket = useCallback(async () => {
     const response = await api.get(`${API}/${ticketId}`);
     const data = getData(response);
-    const currentTicket = data.ticket || data;
+    const currentTicket = data?.ticket || data;
+
+    if (!currentTicket || typeof currentTicket !== "object") {
+      throw new Error("Invalid ticket response.");
+    }
 
     setTicket(currentTicket);
-    setDescription(currentTicket.description || "");
+    setDescription(
+      getTicketField(currentTicket, "description", "description") || "",
+    );
+
+    const currentAssignees = currentTicket.assignees || [];
+    setSelectedAssigneeIds(currentAssignees.map(getMemberId).filter(Boolean));
   }, [ticketId]);
 
   const fetchComments = useCallback(async () => {
-    const response = await api.get(`${API}/${ticketId}/comments`);
-    const data = getData(response);
-    setComments(data.comments || []);
+    try {
+      const response = await api.get(`${API}/${ticketId}/comments`);
+
+      // The comments API currently returns data as a direct array.
+      // This also supports a nested { comments: [] } response.
+      const result = getArray(response, ["comments"]);
+
+      setComments(result);
+    } catch (error) {
+      console.error("Comments fetch failed:", error);
+      setComments([]);
+    }
   }, [ticketId]);
 
   const fetchAttachments = useCallback(async () => {
-    const response = await api.get(`${API}/${ticketId}/attachments`);
-    const data = getData(response);
-    setAttachments(data.attachments || []);
+    try {
+      const response = await api.get(`${API}/${ticketId}/attachments`);
+      const result = getArray(response, ["attachments", "files"]);
+
+      setAttachments(result);
+    } catch (error) {
+      console.error("Attachments fetch failed:", error);
+      setAttachments([]);
+    }
   }, [ticketId]);
 
   const fetchMembers = useCallback(async () => {
     const orgId = organization?.id || organization?._id;
-    if (!orgId) return;
+
+    if (!orgId) {
+      setMembers([]);
+      return;
+    }
 
     try {
       const response = await api.get(
-        `/worksphere/api/v1/members?organizationId=${orgId}`,
+        `${MEMBERS_API}?organizationId=${encodeURIComponent(orgId)}`,
       );
-      const data = getData(response);
-      setMembers(data.members || data.users || []);
+
+      const result = getArray(response, ["members", "users", "data"]);
+      setMembers(result);
     } catch (error) {
       console.error("Members fetch failed:", error);
+      setMembers([]);
     }
   }, [organization]);
 
   const fetchSprints = useCallback(async () => {
     try {
       const response = await api.get(`${API}/meta/sprints`);
-      const data = getData(response);
-      setSprints(data.sprints || []);
+      const result = getArray(response, ["sprints"]);
+
+      setSprints(result);
     } catch (error) {
       console.error("Sprints fetch failed:", error);
+      setSprints([]);
     }
   }, []);
 
   const loadPage = useCallback(async () => {
     setLoading(true);
+
     try {
-      await Promise.all([
-        fetchTicket(),
+      // Keep the ticket request separate so a comments or attachments
+      // failure does not prevent the main ticket from loading.
+      await fetchTicket();
+
+      await Promise.allSettled([
         fetchComments(),
         fetchAttachments(),
         fetchMembers(),
         fetchSprints(),
       ]);
     } catch (error) {
-      console.error(error);
+      console.error("Ticket page loading failed:", error);
       alert(getErrorMessage(error));
     } finally {
       setLoading(false);
@@ -414,45 +522,72 @@ export default function TicketDetails() {
     loadPage();
   }, [loadPage]);
 
-  useEffect(
-    () => () => {
-      pendingFiles.forEach((file) => {
-        if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
-      });
-    },
-    [pendingFiles],
-  );
-
   const updateTicket = async (payload) => {
     setSaving(true);
+
     try {
-      const response = await api.patch(`${API}/${ticketId}`, payload);
-      const data = getData(response);
-      setTicket((previous) => ({ ...previous, ...(data.ticket || data) }));
+      await api.patch(`${API}/${ticketId}`, payload);
       await fetchTicket();
+      return true;
     } catch (error) {
+      console.error("Ticket update failed:", error);
       alert(getErrorMessage(error));
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
   const saveDescription = async () => {
-    await updateTicket({ description });
-    setEditingDescription(false);
+    const success = await updateTicket({ description });
+
+    if (success) {
+      setEditingDescription(false);
+    }
+  };
+
+  const updateAssignees = async (nextIds = selectedAssigneeIds) => {
+    setUpdatingAssignees(true);
+
+    try {
+      await api.put(`${API}/${ticketId}/assignees`, {
+        assigneeIds: nextIds,
+      });
+
+      await fetchTicket();
+    } catch (error) {
+      console.error("Assignees update failed:", error);
+      alert(getErrorMessage(error));
+    } finally {
+      setUpdatingAssignees(false);
+    }
+  };
+
+  const handleAssigneeChange = (event) => {
+    const nextIds = Array.from(
+      event.target.selectedOptions,
+      (option) => option.value,
+    );
+
+    setSelectedAssigneeIds(nextIds);
   };
 
   const postComment = async () => {
-    if (!commentText.replace(/<[^>]*>/g, "").trim()) return;
+    const plainText = commentText.replace(/<[^>]*>/g, "").trim();
+
+    if (!plainText) return;
 
     setPostingComment(true);
+
     try {
       await api.post(`${API}/${ticketId}/comments`, {
         comment: commentText,
       });
+
       setCommentText("");
       await fetchComments();
     } catch (error) {
+      console.error("Comment creation failed:", error);
       alert(getErrorMessage(error));
     } finally {
       setPostingComment(false);
@@ -461,6 +596,7 @@ export default function TicketDetails() {
 
   const handleFileSelection = (event) => {
     const selected = Array.from(event.target.files || []);
+
     const prepared = selected.map((file) => ({
       file,
       fileName: file.name,
@@ -477,7 +613,11 @@ export default function TicketDetails() {
     setPendingFiles((previous) => {
       const next = [...previous];
       const [removed] = next.splice(index, 1);
-      if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
+
+      if (removed?.previewUrl) {
+        URL.revokeObjectURL(removed.previewUrl);
+      }
+
       return next;
     });
   };
@@ -496,22 +636,27 @@ export default function TicketDetails() {
     }
 
     setUploading(true);
+
     try {
       for (const item of pendingFiles) {
         const formData = new FormData();
+
         formData.append("file", item.file);
         formData.append("upload_preset", uploadPreset);
 
         const uploadResponse = await fetch(
           `https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`,
-          { method: "POST", body: formData },
+          {
+            method: "POST",
+            body: formData,
+          },
         );
 
         const uploaded = await uploadResponse.json();
 
         if (!uploadResponse.ok) {
           throw new Error(
-            uploaded.error?.message || "Cloudinary upload failed.",
+            uploaded?.error?.message || "Cloudinary upload failed.",
           );
         }
 
@@ -523,10 +668,14 @@ export default function TicketDetails() {
         });
       }
 
-      pendingFiles.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+      pendingFiles.forEach((item) => {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      });
+
       setPendingFiles([]);
       await fetchAttachments();
     } catch (error) {
+      console.error("Attachment upload failed:", error);
       alert(getErrorMessage(error));
     } finally {
       setUploading(false);
@@ -538,8 +687,10 @@ export default function TicketDetails() {
 
     try {
       await api.delete(`${API}/${ticketId}/attachments/${attachmentId}`);
+
       await fetchAttachments();
     } catch (error) {
+      console.error("Attachment deletion failed:", error);
       alert(getErrorMessage(error));
     }
   };
@@ -550,10 +701,18 @@ export default function TicketDetails() {
 
     try {
       await api.post(`${API}/meta/sprints`, sprintForm);
-      setSprintForm({ name: "", goal: "", startDate: "", endDate: "" });
+
+      setSprintForm({
+        name: "",
+        goal: "",
+        startDate: "",
+        endDate: "",
+      });
+
       setShowSprintForm(false);
       await fetchSprints();
     } catch (error) {
+      console.error("Sprint creation failed:", error);
       alert(getErrorMessage(error));
     } finally {
       setCreatingSprint(false);
@@ -576,6 +735,7 @@ export default function TicketDetails() {
     return (
       <div className="p-8 text-center">
         <p className="text-gray-600">Ticket not found.</p>
+
         <button
           onClick={() => navigate("/tickets")}
           className="mt-4 text-indigo-600 hover:underline"
@@ -587,10 +747,22 @@ export default function TicketDetails() {
   }
 
   const assignees = ticket.assignees || [];
-  const ticketSprintId = ticket.sprintId || ticket.sprint?.id || "";
+  const ticketType = getTicketField(ticket, "type", "type") || "Task";
+  const ticketPriority =
+    getTicketField(ticket, "priority", "priority") || "Medium";
+  const ticketStatus = getTicketField(ticket, "status", "status") || "Backlog";
+  const ticketDueDate = getTicketField(ticket, "dueDate", "due_date");
+  const ticketCreatedAt = getTicketField(ticket, "createdAt", "created_at");
+  const ticketStoryPoints = getTicketField(
+    ticket,
+    "storyPoints",
+    "story_points",
+  );
+  const ticketSprintId =
+    ticket.sprintId || ticket.sprint_id || ticket.sprint?.id || "";
 
   return (
-    <div className="min-h-screen bg-gray-50 ">
+    <div className="min-h-screen overflow-y-auto max-h-[100vh] pb-[10rem]">
       <div className="mx-auto max-w-7xl">
         <button
           onClick={() => navigate("/tickets")}
@@ -605,25 +777,28 @@ export default function TicketDetails() {
             <h1 className="text-2xl font-semibold text-gray-900">
               {ticket.title}
             </h1>
+
             <p className="mt-2 text-sm text-gray-500">
-              Created {formatDate(ticket.createdAt)}
+              Created {formatDate(ticketCreatedAt)}
             </p>
           </div>
 
           <div className="flex flex-wrap gap-2">
             <select
-              value={ticket.status || "Backlog"}
+              value={ticketStatus}
               disabled={saving}
               onChange={(event) => updateTicket({ status: event.target.value })}
               className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm"
             >
               {STATUSES.map((status) => (
-                <option key={status}>{status}</option>
+                <option key={status} value={status}>
+                  {status}
+                </option>
               ))}
             </select>
 
             <select
-              value={ticket.priority || "Medium"}
+              value={ticketPriority}
               disabled={saving}
               onChange={(event) =>
                 updateTicket({ priority: event.target.value })
@@ -631,7 +806,9 @@ export default function TicketDetails() {
               className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm"
             >
               {PRIORITIES.map((priority) => (
-                <option key={priority}>{priority}</option>
+                <option key={priority} value={priority}>
+                  {priority}
+                </option>
               ))}
             </select>
           </div>
@@ -639,12 +816,17 @@ export default function TicketDetails() {
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
           <main className="min-w-0 space-y-6">
+            {/* Description */}
             <section className="rounded-xl border border-gray-200 bg-white p-5">
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="font-semibold text-gray-900">Description</h2>
+
                 {!editingDescription ? (
                   <button
-                    onClick={() => setEditingDescription(true)}
+                    onClick={() => {
+                      setDescription(ticket.description || "");
+                      setEditingDescription(true);
+                    }}
                     className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-100"
                   >
                     <Pencil size={14} />
@@ -657,16 +839,22 @@ export default function TicketDetails() {
                         setDescription(ticket.description || "");
                         setEditingDescription(false);
                       }}
-                      className="rounded-lg px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-100"
+                      disabled={saving}
+                      className="rounded-lg px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-100 disabled:opacity-50"
                     >
                       Cancel
                     </button>
+
                     <button
                       onClick={saveDescription}
                       disabled={saving}
                       className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm text-white hover:bg-indigo-700 disabled:opacity-50"
                     >
-                      <Check size={14} />
+                      {saving ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <Check size={14} />
+                      )}
                       Save
                     </button>
                   </div>
@@ -693,12 +881,14 @@ export default function TicketDetails() {
               )}
             </section>
 
+            {/* Attachments */}
             <section className="rounded-xl border border-gray-200 bg-white p-5">
-              <div className="mb-4 flex items-center justify-between">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="flex items-center gap-2 font-semibold text-gray-900">
                   <Paperclip size={17} />
                   Attachments ({attachments.length})
                 </h2>
+
                 <button
                   onClick={() => fileInputRef.current?.click()}
                   className="flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm hover:bg-gray-50"
@@ -706,6 +896,7 @@ export default function TicketDetails() {
                   <Plus size={15} />
                   Add files
                 </button>
+
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -717,10 +908,11 @@ export default function TicketDetails() {
 
               {pendingFiles.length > 0 && (
                 <div className="mb-5 rounded-lg border border-indigo-100 bg-indigo-50/40 p-4">
-                  <div className="mb-3 flex items-center justify-between">
+                  <div className="mb-3 flex items-center justify-between gap-3">
                     <p className="text-sm font-medium text-gray-800">
                       Preview before uploading ({pendingFiles.length})
                     </p>
+
                     <button
                       onClick={uploadAttachments}
                       disabled={uploading}
@@ -748,18 +940,24 @@ export default function TicketDetails() {
 
               {attachments.length ? (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {attachments.map((file) => (
-                    <div key={file.id}>
-                      <AttachmentPreview file={file} />
-                      <button
-                        onClick={() => deleteAttachment(file.id)}
-                        className="mt-1 flex items-center gap-1 text-xs text-red-500 hover:text-red-700"
-                      >
-                        <Trash2 size={12} />
-                        Delete attachment
-                      </button>
-                    </div>
-                  ))}
+                  {attachments.map((file) => {
+                    const attachmentId =
+                      file.id || file.attachmentId || file.attachment_id;
+
+                    return (
+                      <div key={attachmentId}>
+                        <AttachmentPreview file={file} />
+
+                        <button
+                          onClick={() => deleteAttachment(attachmentId)}
+                          className="mt-1 flex items-center gap-1 text-xs text-red-500 hover:text-red-700"
+                        >
+                          <Trash2 size={12} />
+                          Delete attachment
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="py-5 text-center text-sm text-gray-400">
@@ -768,6 +966,7 @@ export default function TicketDetails() {
               )}
             </section>
 
+            {/* Comments */}
             <section className="rounded-xl border border-gray-200 bg-white p-5">
               <h2 className="mb-4 flex items-center gap-2 font-semibold text-gray-900">
                 <MessageSquare size={17} />
@@ -782,6 +981,7 @@ export default function TicketDetails() {
                   placeholder="Write a comment. Type @ to mention someone..."
                   minHeight="110px"
                 />
+
                 <div className="mt-3 flex justify-end">
                   <button
                     onClick={postComment}
@@ -803,37 +1003,48 @@ export default function TicketDetails() {
 
               <div className="divide-y divide-gray-100">
                 {comments.length ? (
-                  comments.map((comment) => (
-                    <article key={comment.id} className="py-4 first:pt-0">
-                      <div className="mb-2 flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-2">
+                  comments.map((comment) => {
+                    const commentId = comment.id || comment.commentId;
+                    const authorName =
+                      comment.author?.name ||
+                      comment.member?.name ||
+                      comment.authorName ||
+                      comment.author_name ||
+                      comment.author_email ||
+                      "Member";
+
+                    const createdAt = comment.created_at || comment.createdAt;
+
+                    const commentContent =
+                      comment.comment || comment.content || "";
+
+                    return (
+                      <article key={commentId} className="py-4 first:pt-0">
+                        <div className="mb-2 flex items-center gap-2">
                           <div className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
                             <User size={15} />
                           </div>
+
                           <div>
                             <p className="text-sm font-medium text-gray-800">
-                              {comment.author?.name ||
-                                comment.member?.name ||
-                                comment.authorName ||
-                                "Member"}
+                              {authorName}
                             </p>
+
                             <p className="text-xs text-gray-400">
-                              {formatDate(comment.createdAt)}
+                              {formatDate(createdAt)}
                             </p>
                           </div>
                         </div>
-                      </div>
 
-                      <div
-                        className="prose prose-sm ml-10 max-w-none break-words text-gray-700"
-                        dangerouslySetInnerHTML={{
-                          __html: DOMPurify.sanitize(
-                            comment.comment || comment.content || "",
-                          ),
-                        }}
-                      />
-                    </article>
-                  ))
+                        <div
+                          className="prose prose-sm ml-10 max-w-none break-words text-gray-700"
+                          dangerouslySetInnerHTML={{
+                            __html: DOMPurify.sanitize(commentContent),
+                          }}
+                        />
+                      </article>
+                    );
+                  })
                 ) : (
                   <p className="py-5 text-center text-sm text-gray-400">
                     No comments yet.
@@ -843,75 +1054,172 @@ export default function TicketDetails() {
             </section>
           </main>
 
+          {/* Sidebar */}
           <aside className="space-y-5">
+            {/* Details */}
             <section className="rounded-xl border border-gray-200 bg-white p-5">
               <h2 className="mb-4 font-semibold text-gray-900">Details</h2>
 
-              <div className="space-y-4 text-sm">
+              <div className="space-y-5 text-sm">
+                {/* Type */}
                 <div>
-                  <p className="mb-1.5 flex items-center gap-2 text-gray-500">
-                    <Layers size={15} /> Type
-                  </p>
-                  <p className="font-medium text-gray-800">
-                    {ticket.type || "Task"}
-                  </p>
+                  <label className="mb-1.5 flex items-center gap-2 text-gray-500">
+                    <Layers size={15} />
+                    Type
+                  </label>
+
+                  <select
+                    value={ticketType}
+                    disabled={saving}
+                    onChange={(event) =>
+                      updateTicket({ type: event.target.value })
+                    }
+                    className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-800"
+                  >
+                    {TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
+                {/* Priority */}
                 <div>
-                  <p className="mb-1.5 flex items-center gap-2 text-gray-500">
-                    <Flag size={15} /> Priority
-                  </p>
-                  <p className="font-medium text-gray-800">
-                    {ticket.priority || "Medium"}
-                  </p>
+                  <label className="mb-1.5 flex items-center gap-2 text-gray-500">
+                    <Flag size={15} />
+                    Priority
+                  </label>
+
+                  <select
+                    value={ticketPriority}
+                    disabled={saving}
+                    onChange={(event) =>
+                      updateTicket({ priority: event.target.value })
+                    }
+                    className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-800"
+                  >
+                    {PRIORITIES.map((priority) => (
+                      <option key={priority} value={priority}>
+                        {priority}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
+                {/* Assignees */}
                 <div>
-                  <p className="mb-1.5 flex items-center gap-2 text-gray-500">
-                    <User size={15} /> Assignees
-                  </p>
-                  {assignees.length ? (
-                    <div className="space-y-2">
+                  <label className="mb-1.5 flex items-center gap-2 text-gray-500">
+                    <User size={15} />
+                    Assignees
+                  </label>
+
+                  {assignees.length > 0 && (
+                    <div className="mb-2 space-y-1">
                       {assignees.map((member) => (
                         <p
-                          key={member.id}
+                          key={getMemberId(member) || member.email}
                           className="font-medium text-gray-800"
                         >
-                          {member.name || member.fullName || member.email}
+                          {getMemberName(member)}
                         </p>
                       ))}
                     </div>
-                  ) : (
-                    <p className="text-gray-400">Unassigned</p>
+                  )}
+
+                  <select
+                    multiple
+                    value={selectedAssigneeIds}
+                    disabled={updatingAssignees || saving}
+                    onChange={handleAssigneeChange}
+                    onBlur={() => {
+                      const currentIds = assignees
+                        .map(getMemberId)
+                        .filter(Boolean);
+
+                      const changed =
+                        currentIds.length !== selectedAssigneeIds.length ||
+                        currentIds.some(
+                          (id) => !selectedAssigneeIds.includes(id),
+                        );
+
+                      if (changed) {
+                        updateAssignees();
+                      }
+                    }}
+                    className="min-h-24 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm"
+                  >
+                    {members.map((member) => {
+                      const memberId = getMemberId(member);
+
+                      if (!memberId) return null;
+
+                      return (
+                        <option key={memberId} value={memberId}>
+                          {getMemberName(member)}
+                        </option>
+                      );
+                    })}
+                  </select>
+
+                  <p className="mt-1 text-xs text-gray-400">
+                    Hold Ctrl (Windows) or Cmd (Mac) to select multiple members.
+                  </p>
+
+                  {updatingAssignees && (
+                    <p className="mt-1 flex items-center gap-1 text-xs text-indigo-600">
+                      <Loader2 size={12} className="animate-spin" />
+                      Updating assignees...
+                    </p>
                   )}
                 </div>
 
+                {/* Due date */}
                 <div>
-                  <p className="mb-1.5 flex items-center gap-2 text-gray-500">
-                    <CalendarDays size={15} /> Due date
-                  </p>
-                  <p className="font-medium text-gray-800">
-                    {formatDate(ticket.dueDate)}
+                  <label className="mb-1.5 flex items-center gap-2 text-gray-500">
+                    <CalendarDays size={15} />
+                    Due date
+                  </label>
+
+                  <input
+                    type="date"
+                    value={toDateInputValue(ticketDueDate)}
+                    disabled={saving}
+                    onChange={(event) => {
+                      const value = event.target.value;
+
+                      updateTicket({
+                        dueDate: value || null,
+                      });
+                    }}
+                    className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-800"
+                  />
+
+                  <p className="mt-1 text-xs text-gray-400">
+                    {formatDate(ticketDueDate)}
                   </p>
                 </div>
 
-                {ticket.storyPoints != null && (
+                {/* Story points */}
+                {ticketStoryPoints != null && (
                   <div>
                     <p className="mb-1.5 text-gray-500">Story points</p>
                     <p className="font-medium text-gray-800">
-                      {ticket.storyPoints}
+                      {ticketStoryPoints}
                     </p>
                   </div>
                 )}
               </div>
             </section>
 
+            {/* Sprint */}
             <section className="rounded-xl border border-gray-200 bg-white p-5">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="flex items-center gap-2 font-semibold text-gray-900">
                   <Layers size={16} />
                   Sprint
                 </h2>
+
                 <button
                   onClick={() => setShowSprintForm((previous) => !previous)}
                   className="rounded p-1 text-gray-500 hover:bg-gray-100"
@@ -928,6 +1236,7 @@ export default function TicketDetails() {
                 className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm"
               >
                 <option value="">No sprint</option>
+
                 {sprints.map((sprint) => (
                   <option key={sprint.id} value={sprint.id}>
                     {sprint.name}
@@ -949,6 +1258,7 @@ export default function TicketDetails() {
                     placeholder="Sprint name"
                     className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
                   />
+
                   <textarea
                     value={sprintForm.goal}
                     onChange={(event) =>
@@ -961,6 +1271,7 @@ export default function TicketDetails() {
                     rows={2}
                     className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
                   />
+
                   <label className="block text-xs text-gray-500">
                     Start date
                     <input
@@ -975,6 +1286,7 @@ export default function TicketDetails() {
                       className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
                     />
                   </label>
+
                   <label className="block text-xs text-gray-500">
                     End date
                     <input
@@ -989,6 +1301,7 @@ export default function TicketDetails() {
                       className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
                     />
                   </label>
+
                   <div className="flex gap-2">
                     <button
                       type="button"
@@ -997,6 +1310,7 @@ export default function TicketDetails() {
                     >
                       Cancel
                     </button>
+
                     <button
                       type="submit"
                       disabled={creatingSprint}
@@ -1008,9 +1322,9 @@ export default function TicketDetails() {
                 </form>
               )}
 
-              {ticket.sprint?.goal && (
+              {(ticket.sprint?.goal || ticket.sprint_goal) && (
                 <p className="mt-3 text-xs text-gray-500">
-                  {ticket.sprint.goal}
+                  {ticket.sprint?.goal || ticket.sprint_goal}
                 </p>
               )}
             </section>

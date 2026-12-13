@@ -702,52 +702,44 @@ const Tickets = () => {
   );
 
   return (
-    <div className="min-h-screen overflow-y-auto bg-[#f4f5f7] text-gray-800">
-      <div className="border-b border-gray-200 bg-white px-5 py-5 md:px-8">
-        <div className="mx-auto max-w-[1600px]">
-          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-            <h1 className="text-2xl font-semibold tracking-tight text-gray-900">
-              Tickets
-            </h1>
+    <div className="min-h-screen overflow-y-auto max-h-[100vh] text-gray-800">
+      <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+        <div className="mt-6 flex flex-wrap items-center gap-6 border-b border-gray-100">
+          <button
+            type="button"
+            onClick={() => setView("list")}
+            className={`pb-3 text-sm font-medium ${
+              view === "list"
+                ? "border-b-2 border-indigo-600 text-indigo-600"
+                : "text-gray-500 hover:text-gray-800"
+            }`}
+          >
+            List
+          </button>
 
-            <button
-              type="button"
-              onClick={() => openCreateModal()}
-              className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700"
-            >
-              + Create issue
-            </button>
-          </div>
-
-          <div className="mt-6 flex flex-wrap items-center gap-6 border-b border-gray-100">
-            <button
-              type="button"
-              onClick={() => setView("list")}
-              className={`pb-3 text-sm font-medium ${
-                view === "list"
-                  ? "border-b-2 border-indigo-600 text-indigo-600"
-                  : "text-gray-500 hover:text-gray-800"
-              }`}
-            >
-              List
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setView("board")}
-              className={`pb-3 text-sm font-medium ${
-                view === "board"
-                  ? "border-b-2 border-indigo-600 text-indigo-600"
-                  : "text-gray-500 hover:text-gray-800"
-              }`}
-            >
-              Board view
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setView("board")}
+            className={`pb-3 text-sm font-medium ${
+              view === "board"
+                ? "border-b-2 border-indigo-600 text-indigo-600"
+                : "text-gray-500 hover:text-gray-800"
+            }`}
+          >
+            Board view
+          </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => openCreateModal()}
+          className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+        >
+          + Create issue
+        </button>
       </div>
 
-      <main className="mx-auto max-w-[1600px] px-5 py-6 md:px-8">
+      <main className="mx-auto ">
         {error && (
           <div className="mb-4 flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}
@@ -855,8 +847,6 @@ const Tickets = () => {
               </button>
             )}
           </div>
-
-          <div className="text-xs text-gray-500">{pagination.total} issues</div>
         </div>
 
         {loading ? (
