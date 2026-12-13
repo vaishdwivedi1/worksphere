@@ -41,19 +41,37 @@ const TYPE_ICONS = {
 };
 
 const getErrorMessage = (error, fallback) =>
-  error?.message || error?.response?.data?.message || fallback;
+  error?.response?.data?.message || error?.message || fallback;
 
 const formatDate = (date) => {
   if (!date) return "";
 
-  return new Date(date).toLocaleDateString("en-IN", {
+  const parsedDate = new Date(date);
+
+  if (Number.isNaN(parsedDate.getTime())) return "";
+
+  return parsedDate.toLocaleDateString("en-IN", {
     day: "numeric",
     month: "short",
+    year: "numeric",
   });
 };
 
+const formatFileSize = (bytes) => {
+  if (bytes === null || bytes === undefined) return "";
+
+  const size = Number(bytes);
+
+  if (!Number.isFinite(size) || size < 0) return "";
+
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+};
+
 const getInitials = (member) => {
-  const name = member.name?.trim();
+  const name = member?.name?.trim();
 
   if (name) {
     return name
@@ -64,11 +82,27 @@ const getInitials = (member) => {
       .toUpperCase();
   }
 
-  return member.email?.[0]?.toUpperCase() || "?";
+  return member?.email?.[0]?.toUpperCase() || "?";
 };
 
 const getMemberLabel = (member) =>
-  member.name?.trim() || member.email || "Unknown member";
+  member?.name?.trim() || member?.email || "Unknown member";
+
+const getAttachmentIcon = (fileName = "") => {
+  const extension = fileName.split(".").pop()?.toLowerCase();
+
+  if (["jpg", "jpeg", "png", "gif", "webp"].includes(extension)) {
+    return "🖼";
+  }
+
+  if (extension === "pdf") return "📄";
+
+  if (["doc", "docx"].includes(extension)) return "📝";
+
+  if (["xls", "xlsx", "csv"].includes(extension)) return "📊";
+
+  return "📎";
+};
 
 const Tickets = () => {
   const [tickets, setTickets] = useState([]);
@@ -83,9 +117,19 @@ const Tickets = () => {
   const [success, setSuccess] = useState("");
 
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showViewModal, setShowViewModal] = useState(false);
+
+  const [selectedTicket, setSelectedTicket] = useState(null);
+
   const [formData, setFormData] = useState(INITIAL_FORM);
   const [selectedAssigneeIds, setSelectedAssigneeIds] = useState([]);
   const [memberSearch, setMemberSearch] = useState("");
+
+  const [attachments, setAttachments] = useState([]);
+  const [attachmentsLoading, setAttachmentsLoading] = useState(false);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [attachmentError, setAttachmentError] = useState("");
+  const [deletingAttachmentId, setDeletingAttachmentId] = useState(null);
 
   const [view, setView] = useState("board");
   const [search, setSearch] = useState("");
@@ -104,9 +148,20 @@ const Tickets = () => {
   // Organization is stored in localStorage under "org".
   const organization = useMemo(() => {
     try {
-      return JSON.parse(localStorage.getItem("org") || "{}");
+      return {
+        id: "",
+        company_name: "WorkSphere",
+        plan: "FREE",
+        role: "owner",
+        ...JSON.parse(localStorage.getItem("org") || "{}"),
+      };
     } catch {
-      return {};
+      return {
+        id: "",
+        company_name: "WorkSphere",
+        plan: "FREE",
+        role: "owner",
+      };
     }
   }, []);
 
@@ -162,12 +217,13 @@ const Tickets = () => {
       const response = await api.get(APIPATHS.getTicketSprints);
 
       if (response.success) {
-        setSprints(response.data || []);
+        setSprints(response.data?.sprints || response.data || []);
       }
     } catch (err) {
       console.error("Unable to fetch sprints:", err);
     }
   }, []);
+
   const fetchMembers = useCallback(async () => {
     if (!orgId) {
       setError("Organization ID not found in localStorage");
@@ -204,14 +260,50 @@ const Tickets = () => {
     }
   }, [orgId]);
 
-  useEffect(() => {
-    fetchTickets();
-  }, [fetchTickets]);
+  const fetchAttachments = useCallback(async (ticketId) => {
+    if (!ticketId) return;
+
+    setAttachmentsLoading(true);
+    setAttachmentError("");
+
+    try {
+      const url = APIPATHS.getTicketAttachments.replace(":ticketId", ticketId);
+
+      const response = await api.get(url);
+
+      if (response.success) {
+        const fetchedAttachments =
+          response.data?.attachments ||
+          (Array.isArray(response.data) ? response.data : []);
+
+        setAttachments(fetchedAttachments);
+      } else {
+        setAttachmentError(response.message || "Unable to fetch attachments");
+      }
+    } catch (err) {
+      setAttachmentError(getErrorMessage(err, "Unable to fetch attachments"));
+    } finally {
+      setAttachmentsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     fetchSprints();
     fetchMembers();
-  }, [fetchSprints, fetchMembers]);
+    fetchTickets();
+  }, []);
+
+  // Lock background scrolling while a modal is open.
+  useEffect(() => {
+    if (!showCreateModal && !showViewModal) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [showCreateModal, showViewModal]);
 
   const groupedTickets = useMemo(() => {
     return STATUSES.reduce((groups, status) => {
@@ -235,6 +327,8 @@ const Tickets = () => {
   }, [members, memberSearch]);
 
   const toggleAssignee = (memberId) => {
+    if (!memberId) return;
+
     setSelectedAssigneeIds((previous) =>
       previous.includes(memberId)
         ? previous.filter((id) => id !== memberId)
@@ -252,6 +346,94 @@ const Tickets = () => {
         description: `${current}${separator}${prefix}`,
       };
     });
+  };
+
+  const openViewModal = (ticket) => {
+    setSelectedTicket(ticket);
+    setAttachments([]);
+    setAttachmentError("");
+    setShowViewModal(true);
+    fetchAttachments(ticket.id);
+  };
+
+  const closeViewModal = () => {
+    setShowViewModal(false);
+    setSelectedTicket(null);
+    setAttachments([]);
+    setAttachmentError("");
+  };
+
+  const handleAttachmentUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+
+    if (!file || !selectedTicket?.id) return;
+
+    if (file.size > 10 * 1024 * 1024) {
+      setAttachmentError("File size cannot exceed 10 MB");
+      return;
+    }
+
+    const data = new FormData();
+    data.append("file", file);
+
+    setUploadingAttachment(true);
+    setAttachmentError("");
+    setSuccess("");
+
+    try {
+      const url = APIPATHS.addTicketAttachment.replace(
+        ":ticketId",
+        selectedTicket.id,
+      );
+
+      const response = await api.post(url, data, {
+        headers: {
+          "Content-Type": "multipart/form-data",
+        },
+      });
+
+      if (response.success) {
+        setSuccess("Attachment uploaded successfully");
+        await fetchAttachments(selectedTicket.id);
+      } else {
+        setAttachmentError(response.message || "Unable to upload attachment");
+      }
+    } catch (err) {
+      setAttachmentError(getErrorMessage(err, "Unable to upload attachment"));
+    } finally {
+      setUploadingAttachment(false);
+    }
+  };
+
+  const handleDeleteAttachment = async (attachment) => {
+    if (!selectedTicket?.id || !attachment?.id) return;
+
+    if (!window.confirm(`Delete "${attachment.file_name}"?`)) return;
+
+    setDeletingAttachmentId(attachment.id);
+    setAttachmentError("");
+
+    try {
+      const url = APIPATHS.deleteTicketAttachment
+        .replace(":ticketId", selectedTicket.id)
+        .replace(":attachmentId", attachment.id);
+
+      const response = await api.delete(url);
+
+      if (response.success) {
+        setAttachments((previous) =>
+          previous.filter((item) => item.id !== attachment.id),
+        );
+        setSuccess("Attachment deleted successfully");
+      } else {
+        setAttachmentError(response.message || "Unable to delete attachment");
+      }
+    } catch (err) {
+      setAttachmentError(getErrorMessage(err, "Unable to delete attachment"));
+    } finally {
+      setDeletingAttachmentId(null);
+    }
   };
 
   const handleCreateTicket = async (e) => {
@@ -307,8 +489,6 @@ const Tickets = () => {
 
     try {
       const url = APIPATHS.updateTicket.replace(":ticketId", ticketId);
-
-      // Backend route is PATCH, not PUT.
       const response = await api.patch(url, { status });
 
       if (response.success) {
@@ -316,6 +496,10 @@ const Tickets = () => {
           previous.map((ticket) =>
             ticket.id === ticketId ? { ...ticket, status } : ticket,
           ),
+        );
+
+        setSelectedTicket((previous) =>
+          previous?.id === ticketId ? { ...previous, status } : previous,
         );
       } else {
         setError(response.message || "Unable to update status");
@@ -339,6 +523,10 @@ const Tickets = () => {
           previous.filter((ticket) => ticket.id !== ticketId),
         );
         setSuccess("Issue deleted successfully");
+
+        if (selectedTicket?.id === ticketId) {
+          closeViewModal();
+        }
       } else {
         setError(response.message || "Unable to delete issue");
       }
@@ -425,14 +613,25 @@ const Tickets = () => {
           {TYPE_ICONS[ticket.type] || "☐"} {ticket.ticket_key}
         </span>
 
-        <button
-          type="button"
-          onClick={() => handleDeleteTicket(ticket.id)}
-          title="Delete issue"
-          className="text-gray-300 opacity-0 transition hover:text-red-500 group-hover:opacity-100"
-        >
-          ×
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openViewModal(ticket)}
+            title="View issue"
+            className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
+          >
+            View
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleDeleteTicket(ticket.id)}
+            title="Delete issue"
+            className="text-gray-300 transition hover:text-red-500"
+          >
+            ×
+          </button>
+        </div>
       </div>
 
       <h3 className="mb-3 text-sm font-medium leading-5 text-gray-800">
@@ -493,7 +692,7 @@ const Tickets = () => {
   );
 
   return (
-    <div className="min-h-screen bg-[#f4f5f7] text-gray-800">
+    <div className="min-h-screen overflow-y-auto bg-[#f4f5f7] text-gray-800">
       <div className="border-b border-gray-200 bg-white px-5 py-5 md:px-8">
         <div className="mx-auto max-w-[1600px]">
           <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
@@ -707,7 +906,7 @@ const Tickets = () => {
           </div>
         ) : (
           <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
-            <div className="min-w-[850px]">
+            <div className="min-w-[900px]">
               <div className="grid grid-cols-[minmax(180px,2fr)_80px_90px_120px_100px_minmax(150px,1fr)] gap-3 border-b border-gray-200 bg-gray-50 px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
                 <span>Issue</span>
                 <span>Type</span>
@@ -724,9 +923,13 @@ const Tickets = () => {
                 >
                   <div className="min-w-0">
                     <p className="text-xs text-gray-400">{ticket.ticket_key}</p>
-                    <p className="truncate font-medium text-gray-800">
+                    <button
+                      type="button"
+                      onClick={() => openViewModal(ticket)}
+                      className="truncate text-left font-medium text-gray-800 hover:text-indigo-600"
+                    >
                       {ticket.title}
-                    </p>
+                    </button>
                   </div>
 
                   <span className="text-xs text-gray-600">{ticket.type}</span>
@@ -811,17 +1014,265 @@ const Tickets = () => {
         )}
       </main>
 
+      {/* View Ticket Modal */}
+      {showViewModal && selectedTicket && (
+        <div
+          className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/50 p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closeViewModal();
+          }}
+        >
+          <div className="my-4 flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-gray-200 px-6 py-4">
+              <div>
+                <p className="text-xs font-medium text-gray-400">
+                  {selectedTicket.ticket_key}
+                </p>
+                <h2 className="text-lg font-semibold text-gray-900">
+                  Issue details
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={closeViewModal}
+                className="text-2xl text-gray-400 hover:text-gray-700"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-6">
+              <h3 className="mb-4 break-words text-xl font-semibold text-gray-900">
+                {selectedTicket.title}
+              </h3>
+
+              <div className="mb-6 flex flex-wrap gap-2">
+                <span
+                  className={`rounded px-3 py-1.5 text-xs font-semibold ${
+                    STATUS_STYLES[selectedTicket.status] ||
+                    "bg-gray-100 text-gray-700"
+                  }`}
+                >
+                  {selectedTicket.status}
+                </span>
+
+                <span
+                  className={`rounded px-3 py-1.5 text-xs font-semibold ${
+                    PRIORITY_STYLES[selectedTicket.priority] || ""
+                  }`}
+                >
+                  {selectedTicket.priority} priority
+                </span>
+
+                <span className="rounded bg-gray-100 px-3 py-1.5 text-xs text-gray-600">
+                  {selectedTicket.type}
+                </span>
+              </div>
+
+              <div className="mb-6">
+                <h4 className="mb-2 text-sm font-semibold text-gray-700">
+                  Description
+                </h4>
+
+                <div className="min-h-20 rounded-lg border border-gray-200 bg-gray-50 p-4">
+                  {selectedTicket.description ? (
+                    <p className="whitespace-pre-wrap break-words text-sm leading-6 text-gray-600">
+                      {selectedTicket.description}
+                    </p>
+                  ) : (
+                    <p className="text-sm italic text-gray-400">
+                      No description provided.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="mb-6">
+                <h4 className="mb-2 text-sm font-semibold text-gray-700">
+                  Assignees
+                </h4>
+
+                {selectedTicket.assignees?.length ? (
+                  <div className="space-y-2">
+                    {selectedTicket.assignees.map((assignee) => (
+                      <div
+                        key={assignee.id}
+                        className="flex items-center gap-3 rounded-lg border border-gray-100 p-3"
+                      >
+                        <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-indigo-100 text-xs font-semibold text-indigo-700">
+                          {assignee.profile_picture ? (
+                            <img
+                              src={assignee.profile_picture}
+                              alt={getMemberLabel(assignee)}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            getInitials(assignee)
+                          )}
+                        </div>
+
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-gray-800">
+                            {getMemberLabel(assignee)}
+                          </p>
+                          <p className="truncate text-xs text-gray-400">
+                            {assignee.email || ""}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-400">No assignees.</p>
+                )}
+              </div>
+
+              <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="rounded-lg border border-gray-200 p-3">
+                  <p className="mb-1 text-xs text-gray-400">Due date</p>
+                  <p className="text-sm font-medium text-gray-700">
+                    {formatDate(selectedTicket.due_date) || "Not set"}
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-gray-200 p-3">
+                  <p className="mb-1 text-xs text-gray-400">Story points</p>
+                  <p className="text-sm font-medium text-gray-700">
+                    {selectedTicket.story_points ?? "Not set"}
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-gray-200 p-3">
+                  <p className="mb-1 text-xs text-gray-400">Sprint</p>
+                  <p className="text-sm font-medium text-gray-700">
+                    {selectedTicket.sprint_name || "No sprint"}
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-gray-200 p-3">
+                  <p className="mb-1 text-xs text-gray-400">Created</p>
+                  <p className="text-sm font-medium text-gray-700">
+                    {formatDate(selectedTicket.created_at) || "Not available"}
+                  </p>
+                </div>
+              </div>
+
+              {/* Attachments */}
+              <div className="border-t border-gray-200 pt-5">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-800">
+                      Attachments
+                    </h4>
+                    <p className="mt-0.5 text-xs text-gray-400">
+                      Upload files related to this issue. Maximum size: 10 MB.
+                    </p>
+                  </div>
+
+                  <label className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-indigo-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700">
+                    {uploadingAttachment ? "Uploading..." : "+ Add file"}
+                    <input
+                      type="file"
+                      className="hidden"
+                      disabled={uploadingAttachment}
+                      onChange={handleAttachmentUpload}
+                      accept=".jpg,.jpeg,.png,.webp,.gif,.pdf,.txt,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
+                    />
+                  </label>
+                </div>
+
+                {attachmentError && (
+                  <div className="mb-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                    {attachmentError}
+                  </div>
+                )}
+
+                {attachmentsLoading ? (
+                  <div className="rounded-lg border border-gray-200 p-5 text-center text-xs text-gray-400">
+                    Loading attachments...
+                  </div>
+                ) : attachments.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-gray-300 p-6 text-center">
+                    <p className="text-2xl">📎</p>
+                    <p className="mt-2 text-sm font-medium text-gray-600">
+                      No attachments yet
+                    </p>
+                    <p className="mt-1 text-xs text-gray-400">
+                      Add a file to keep relevant documents with this issue.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {attachments.map((attachment) => (
+                      <div
+                        key={attachment.id}
+                        className="flex items-center gap-3 rounded-lg border border-gray-200 p-3"
+                      >
+                        <span className="text-xl">
+                          {getAttachmentIcon(attachment.file_name)}
+                        </span>
+
+                        <div className="min-w-0 flex-1">
+                          <a
+                            href={attachment.file_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="block truncate text-sm font-medium text-indigo-600 hover:underline"
+                          >
+                            {attachment.file_name || "Attachment"}
+                          </a>
+
+                          <p className="mt-0.5 text-[11px] text-gray-400">
+                            {formatFileSize(attachment.file_size)}
+                            {attachment.created_at
+                              ? ` · ${formatDate(attachment.created_at)}`
+                              : ""}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={deletingAttachmentId === attachment.id}
+                          onClick={() => handleDeleteAttachment(attachment)}
+                          className="shrink-0 rounded px-2 py-1 text-xs text-red-500 hover:bg-red-50 disabled:opacity-50"
+                        >
+                          {deletingAttachmentId === attachment.id
+                            ? "Deleting..."
+                            : "Delete"}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex shrink-0 justify-end border-t border-gray-200 px-6 py-4">
+              <button
+                type="button"
+                onClick={closeViewModal}
+                className="rounded-md bg-gray-100 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-200"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create Ticket Modal */}
       {showCreateModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/40 p-4"
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !submitting) {
               setShowCreateModal(false);
             }
           }}
         >
-          <div className="my-auto w-full max-w-2xl rounded-xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
+          <div className="my-4 flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-gray-200 px-6 py-4">
               <div>
                 <h2 className="text-lg font-semibold text-gray-900">
                   Create issue
@@ -841,7 +1292,10 @@ const Tickets = () => {
               </button>
             </div>
 
-            <form onSubmit={handleCreateTicket} className="p-6">
+            <form
+              onSubmit={handleCreateTicket}
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-6"
+            >
               <div className="space-y-4">
                 <div>
                   <label className="mb-1.5 block text-sm font-semibold text-gray-700">

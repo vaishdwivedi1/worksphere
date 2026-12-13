@@ -825,24 +825,26 @@ export const createTables = async () => {
       -- Ticket attachments
       -- ============================================
 
-      CREATE TABLE IF NOT EXISTS ticket_attachments (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        organization_id UUID NOT NULL,
-        ticket_id UUID NOT NULL,
-        uploaded_by UUID NOT NULL
-          REFERENCES organization_members(id),
-        file_name VARCHAR(255) NOT NULL,
-        file_url TEXT NOT NULL,
-        file_type VARCHAR(100),
-        file_size BIGINT
-          CHECK (file_size IS NULL OR file_size >= 0),
-        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CREATE TABLE IF NOT EXISTS ticket_attachments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL,
+  ticket_id UUID NOT NULL,
+  uploaded_by UUID NOT NULL
+    REFERENCES organization_members(id),
+  file_name VARCHAR(255) NOT NULL,
+  file_url TEXT NOT NULL,
+  cloudinary_public_id TEXT,
+  resource_type VARCHAR(20),
+  file_type VARCHAR(100),
+  file_size BIGINT
+    CHECK (file_size IS NULL OR file_size >= 0),
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-        CONSTRAINT fk_ticket_attachment_ticket
-          FOREIGN KEY (ticket_id, organization_id)
-          REFERENCES tickets(id, organization_id)
-          ON DELETE CASCADE
-      );
+  CONSTRAINT fk_ticket_attachment_ticket
+    FOREIGN KEY (ticket_id, organization_id)
+    REFERENCES tickets(id, organization_id)
+    ON DELETE CASCADE
+);
 
       CREATE INDEX IF NOT EXISTS idx_ticket_attachments_ticket
         ON ticket_attachments (ticket_id);

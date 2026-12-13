@@ -68,7 +68,8 @@ const startServer = async () => {
     console.log("PostgreSQL connected");
 
     await createTables();
-    // resetDatabase();
+    console.log("PostgreSQL tables initialized");
+
     await connectMongoDB();
 
     app.listen(PORT, () => {
@@ -76,6 +77,7 @@ const startServer = async () => {
     });
   } catch (error) {
     console.error("Server startup failed:", error);
+    process.exit(1);
   }
 };
 
