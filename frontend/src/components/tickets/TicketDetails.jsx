@@ -25,13 +25,20 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../../services/api";
-
-const API = "/worksphere/api/v1/tickets";
-const MEMBERS_API = "/worksphere/api/v1/members";
+import APIPATHS from "../../utils/APIPATHS";
 
 const STATUSES = ["Backlog", "To Do", "In Progress", "In Review", "Done"];
 const PRIORITIES = ["Low", "Medium", "High", "Urgent"];
 const TYPES = ["Epic", "Story", "Task", "Bug", "Subtask"];
+
+// Replace dynamic parameters in API paths.
+const buildApiPath = (path, params = {}) => {
+  return Object.entries(params).reduce(
+    (url, [key, value]) =>
+      url.replace(`:${key}`, encodeURIComponent(String(value))),
+    path,
+  );
+};
 
 const getErrorMessage = (error) =>
   error?.response?.data?.message || error?.message || "Something went wrong.";
@@ -412,8 +419,11 @@ export default function TicketDetails() {
     }
   }, []);
 
+  // GET TICKET DETAILS
   const fetchTicket = useCallback(async () => {
-    const response = await api.get(`${API}/${ticketId}`);
+    const url = buildApiPath(APIPATHS.getTicketById, { ticketId });
+    const response = await api.get(url);
+
     const data = getData(response);
     const currentTicket = data?.ticket || data;
 
@@ -422,22 +432,21 @@ export default function TicketDetails() {
     }
 
     setTicket(currentTicket);
-    setDescription(
-      getTicketField(currentTicket, "description", "description") || "",
-    );
+    setDescription(currentTicket.description || "");
 
     const currentAssignees = currentTicket.assignees || [];
+
     setSelectedAssigneeIds(currentAssignees.map(getMemberId).filter(Boolean));
   }, [ticketId]);
 
+  // GET TICKET COMMENTS
   const fetchComments = useCallback(async () => {
     try {
-      const response = await api.get(`${API}/${ticketId}/comments`);
+      const url = buildApiPath(APIPATHS.getTicketComments, { ticketId });
 
-      // The comments API currently returns data as a direct array.
-      // This also supports a nested { comments: [] } response.
+      const response = await api.get(url);
+
       const result = getArray(response, ["comments"]);
-
       setComments(result);
     } catch (error) {
       console.error("Comments fetch failed:", error);
@@ -445,9 +454,12 @@ export default function TicketDetails() {
     }
   }, [ticketId]);
 
+  // GET TICKET ATTACHMENTS
   const fetchAttachments = useCallback(async () => {
     try {
-      const response = await api.get(`${API}/${ticketId}/attachments`);
+      const url = buildApiPath(APIPATHS.getTicketAttachments, { ticketId });
+
+      const response = await api.get(url);
       const result = getArray(response, ["attachments", "files"]);
 
       setAttachments(result);
@@ -457,30 +469,24 @@ export default function TicketDetails() {
     }
   }, [ticketId]);
 
+  // GET ORGANIZATION MEMBERS
   const fetchMembers = useCallback(async () => {
-    const orgId = organization?.id || organization?._id;
-
-    if (!orgId) {
-      setMembers([]);
-      return;
-    }
-
     try {
-      const response = await api.get(
-        `${MEMBERS_API}?organizationId=${encodeURIComponent(orgId)}`,
-      );
-
-      const result = getArray(response, ["members", "users", "data"]);
+      const orgData = JSON.parse(localStorage.getItem("org"));
+      const orgId = orgData.id;
+      const response = await api.get(`${APIPATHS.getAllMember}/${orgId}`);
+      const result = getArray(response, ["members", "users"]);
       setMembers(result);
     } catch (error) {
       console.error("Members fetch failed:", error);
       setMembers([]);
     }
-  }, [organization]);
+  }, []);
 
+  // GET TICKET SPRINTS
   const fetchSprints = useCallback(async () => {
     try {
-      const response = await api.get(`${API}/meta/sprints`);
+      const response = await api.get(APIPATHS.getTicketSprints);
       const result = getArray(response, ["sprints"]);
 
       setSprints(result);
@@ -494,8 +500,6 @@ export default function TicketDetails() {
     setLoading(true);
 
     try {
-      // Keep the ticket request separate so a comments or attachments
-      // failure does not prevent the main ticket from loading.
       await fetchTicket();
 
       await Promise.allSettled([
@@ -522,12 +526,16 @@ export default function TicketDetails() {
     loadPage();
   }, [loadPage]);
 
+  // UPDATE TICKET
   const updateTicket = async (payload) => {
     setSaving(true);
 
     try {
-      await api.patch(`${API}/${ticketId}`, payload);
+      const url = buildApiPath(APIPATHS.updateTicket, { ticketId });
+
+      await api.patch(url, payload);
       await fetchTicket();
+
       return true;
     } catch (error) {
       console.error("Ticket update failed:", error);
@@ -546,11 +554,16 @@ export default function TicketDetails() {
     }
   };
 
+  // UPDATE TICKET ASSIGNEES
   const updateAssignees = async (nextIds = selectedAssigneeIds) => {
     setUpdatingAssignees(true);
 
     try {
-      await api.put(`${API}/${ticketId}/assignees`, {
+      const url = buildApiPath(APIPATHS.updateTicketAssignees, {
+        ticketId,
+      });
+
+      await api.put(url, {
         assigneeIds: nextIds,
       });
 
@@ -572,6 +585,7 @@ export default function TicketDetails() {
     setSelectedAssigneeIds(nextIds);
   };
 
+  // CREATE TICKET COMMENT
   const postComment = async () => {
     const plainText = commentText.replace(/<[^>]*>/g, "").trim();
 
@@ -580,7 +594,11 @@ export default function TicketDetails() {
     setPostingComment(true);
 
     try {
-      await api.post(`${API}/${ticketId}/comments`, {
+      const url = buildApiPath(APIPATHS.createTicketComment, {
+        ticketId,
+      });
+
+      await api.post(url, {
         comment: commentText,
       });
 
@@ -609,6 +627,27 @@ export default function TicketDetails() {
     event.target.value = "";
   };
 
+  const handleUploadPendingFiles = async () => {
+    if (!pendingFiles.length) return;
+
+    setUploading(true);
+
+    try {
+      for (const item of pendingFiles) {
+        const success = await uploadAttachments(item.file);
+
+        if (!success) return;
+
+        if (item.previewUrl) {
+          URL.revokeObjectURL(item.previewUrl);
+        }
+      }
+
+      setPendingFiles([]);
+    } finally {
+      setUploading(false);
+    }
+  };
   const removePendingFile = (index) => {
     setPendingFiles((previous) => {
       const next = [...previous];
@@ -622,72 +661,56 @@ export default function TicketDetails() {
     });
   };
 
-  const uploadAttachments = async () => {
-    if (!pendingFiles.length) return;
+  // UPLOAD TICKET ATTACHMENT
+  const uploadAttachments = async (file) => {
+    if (!file || !ticket?.id) return;
 
-    const cloudName = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME;
-    const uploadPreset = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET;
-
-    if (!cloudName || !uploadPreset) {
-      alert(
-        "Cloudinary configuration missing. Set VITE_CLOUDINARY_CLOUD_NAME and VITE_CLOUDINARY_UPLOAD_PRESET in your frontend .env file.",
-      );
+    if (file.size > 10 * 1024 * 1024) {
+      alert("File size cannot exceed 10 MB");
       return;
     }
+
+    const data = new FormData();
+    data.append("file", file);
 
     setUploading(true);
 
     try {
-      for (const item of pendingFiles) {
-        const formData = new FormData();
-
-        formData.append("file", item.file);
-        formData.append("upload_preset", uploadPreset);
-
-        const uploadResponse = await fetch(
-          `https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`,
-          {
-            method: "POST",
-            body: formData,
-          },
-        );
-
-        const uploaded = await uploadResponse.json();
-
-        if (!uploadResponse.ok) {
-          throw new Error(
-            uploaded?.error?.message || "Cloudinary upload failed.",
-          );
-        }
-
-        await api.post(`${API}/${ticketId}/attachments`, {
-          fileName: item.fileName,
-          fileUrl: uploaded.secure_url,
-          fileType: item.fileType,
-          fileSize: item.fileSize,
-        });
-      }
-
-      pendingFiles.forEach((item) => {
-        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      const url = buildApiPath(APIPATHS.addTicketAttachment, {
+        ticketId: ticket.id,
       });
 
-      setPendingFiles([]);
+      const response = await api.post(url, data);
+
+      const result = response?.data ?? response;
+
+      if (result?.success === false) {
+        throw new Error(result.message || "Unable to upload attachment");
+      }
+
       await fetchAttachments();
+
+      return true;
     } catch (error) {
       console.error("Attachment upload failed:", error);
       alert(getErrorMessage(error));
+      return false;
     } finally {
       setUploading(false);
     }
   };
 
+  // DELETE TICKET ATTACHMENT
   const deleteAttachment = async (attachmentId) => {
     if (!window.confirm("Delete this attachment?")) return;
 
     try {
-      await api.delete(`${API}/${ticketId}/attachments/${attachmentId}`);
+      const url = buildApiPath(APIPATHS.deleteTicketAttachment, {
+        ticketId,
+        attachmentId,
+      });
 
+      await api.delete(url);
       await fetchAttachments();
     } catch (error) {
       console.error("Attachment deletion failed:", error);
@@ -695,12 +718,13 @@ export default function TicketDetails() {
     }
   };
 
+  // CREATE TICKET SPRINT
   const createSprint = async (event) => {
     event.preventDefault();
     setCreatingSprint(true);
 
     try {
-      await api.post(`${API}/meta/sprints`, sprintForm);
+      await api.post(APIPATHS.createTicketSprint, sprintForm);
 
       setSprintForm({
         name: "",
@@ -722,6 +746,14 @@ export default function TicketDetails() {
   const assignSprint = async (sprintId) => {
     await updateTicket({ sprintId: sprintId || null });
   };
+
+  useEffect(() => {
+    return () => {
+      pendingFiles.forEach((item) => {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      });
+    };
+  }, [pendingFiles]);
 
   if (loading) {
     return (
@@ -758,11 +790,12 @@ export default function TicketDetails() {
     "storyPoints",
     "story_points",
   );
+
   const ticketSprintId =
     ticket.sprintId || ticket.sprint_id || ticket.sprint?.id || "";
 
   return (
-    <div className="min-h-screen overflow-y-auto max-h-[100vh] pb-[10rem]">
+    <div className="min-h-screen max-h-[100vh] overflow-y-auto pb-[10rem]">
       <div className="mx-auto max-w-7xl">
         <button
           onClick={() => navigate("/tickets")}
@@ -914,7 +947,7 @@ export default function TicketDetails() {
                     </p>
 
                     <button
-                      onClick={uploadAttachments}
+                      onClick={handleUploadPendingFiles}
                       disabled={uploading}
                       className="flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm text-white disabled:opacity-50"
                     >
@@ -1005,6 +1038,7 @@ export default function TicketDetails() {
                 {comments.length ? (
                   comments.map((comment) => {
                     const commentId = comment.id || comment.commentId;
+
                     const authorName =
                       comment.author?.name ||
                       comment.member?.name ||
