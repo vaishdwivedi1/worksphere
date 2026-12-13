@@ -16,6 +16,7 @@ import Leaves from "../pages/Leaves";
 import Requests from "../pages/Requests";
 import Announcements from "../pages/Announcements";
 import Todos from "../pages/Todos";
+import Tickets from "../pages/Tickets";
 
 // ============================================
 // ERROR BOUNDARY
@@ -115,6 +116,7 @@ const Routing = () => {
               element={<Announcements />}
             />
             <Route path={STATICPATHS.todo} element={<Todos />} />
+            <Route path={STATICPATHS.tickets} element={<Tickets />} />
           </Route>
 
           {/* 404 Route */}

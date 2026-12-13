@@ -40,6 +40,7 @@ const STATICPATHS = {
   todo: "/todo",
   documents: "/documents",
   releases: "/releases",
+  tickets: "/tickets",
 
   // Other
   reports: "/reports",

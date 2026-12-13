@@ -17,6 +17,7 @@ import leaveRoutes from "./src/routes/leaveRoutes.js";
 import requestRoutes from "./src/routes/requestRoutes.js";
 import announcementRoutes from "./src/routes/announcementRoutes.js";
 import todoRoutes from "./src/routes/todosRoutes.js";
+import ticketRoutes from "./src/routes/ticketRoutes.js";
 
 dotenv.config();
 
@@ -44,6 +45,7 @@ app.use("/worksphere/api", leaveRoutes);
 app.use("/worksphere/api", requestRoutes);
 app.use("/worksphere/api", announcementRoutes);
 app.use("/worksphere/api", todoRoutes);
+app.use("/worksphere/api", ticketRoutes);
 
 // Health check
 app.get("/", (req, res) => {
