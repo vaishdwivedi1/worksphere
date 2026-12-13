@@ -791,7 +791,7 @@ const Tickets = () => {
   );
 
   return (
-    <div className="min-h-screen max-h-[100vh] overflow-y-auto text-gray-800">
+    <div className="min-h-screen max-h-[100vh] overflow-y-auto text-gray-800 pb-[10rem]">
       <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
         <div className="mt-6 flex flex-wrap items-center gap-6 border-b border-gray-100">
           <button
