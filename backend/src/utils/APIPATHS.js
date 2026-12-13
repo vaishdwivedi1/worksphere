@@ -94,6 +94,45 @@ const APIPATHS = {
   getTodoById: "/v1/todos/:id",
   updateTodo: "/v1/todos/update/:id",
   deleteTodo: "/v1/todos/delete/:id",
+
+  // ============================================
+  // TICKETING SYSTEM
+  // ============================================
+
+  // TICKETS
+  createTicket: "/v1/tickets",
+  getAllTickets: "/v1/tickets",
+  getTicketById: "/v1/tickets/:ticketId",
+  updateTicket: "/v1/tickets/:ticketId",
+  deleteTicket: "/v1/tickets/:ticketId",
+  updateTicketAssignees: "/v1/tickets/:ticketId/assignees",
+
+  // TICKET COMMENTS
+  getTicketComments: "/v1/tickets/:ticketId/comments",
+  createTicketComment: "/v1/tickets/:ticketId/comments",
+  updateTicketComment: "/v1/tickets/:ticketId/comments/:commentId",
+  deleteTicketComment: "/v1/tickets/:ticketId/comments/:commentId",
+
+  // TICKET LABELS
+  getTicketLabels: "/v1/tickets/meta/labels",
+  createTicketLabel: "/v1/tickets/meta/labels",
+  deleteTicketLabel: "/v1/tickets/meta/labels/:labelId",
+  addLabelToTicket: "/v1/tickets/:ticketId/labels/:labelId",
+  removeLabelFromTicket: "/v1/tickets/:ticketId/labels/:labelId",
+
+  // TICKET SPRINTS
+  getTicketSprints: "/v1/tickets/meta/sprints",
+  createTicketSprint: "/v1/tickets/meta/sprints",
+  updateTicketSprint: "/v1/tickets/meta/sprints/:sprintId",
+  deleteTicketSprint: "/v1/tickets/meta/sprints/:sprintId",
+
+  // TICKET ACTIVITY
+  getTicketActivity: "/v1/tickets/:ticketId/activity",
+
+  // TICKET ATTACHMENTS
+  getTicketAttachments: "/v1/tickets/:ticketId/attachments",
+  addTicketAttachment: "/v1/tickets/:ticketId/attachments",
+  deleteTicketAttachment: "/v1/tickets/:ticketId/attachments/:attachmentId",
 };
 
 export default APIPATHS;

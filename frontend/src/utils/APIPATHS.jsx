@@ -94,6 +94,44 @@ const APIPATHS = {
   getTodoById: "/worksphere/api/v1/todos/:id",
   updateTodo: "/worksphere/api/v1/todos/update/:id",
   deleteTodo: "/worksphere/api/v1/todos/delete/:id",
+
+  // TICKETS
+  createTicket: "/worksphere/api/v1/tickets",
+  getAllTickets: "/worksphere/api/v1/tickets",
+  getTicketById: "/worksphere/api/v1/tickets/:ticketId",
+  updateTicket: "/worksphere/api/v1/tickets/:ticketId",
+  deleteTicket: "/worksphere/api/v1/tickets/:ticketId",
+  updateTicketAssignees: "/worksphere/api/v1/tickets/:ticketId/assignees",
+
+  // TICKET COMMENTS
+  getTicketComments: "/worksphere/api/v1/tickets/:ticketId/comments",
+  createTicketComment: "/worksphere/api/v1/tickets/:ticketId/comments",
+  updateTicketComment:
+    "/worksphere/api/v1/tickets/:ticketId/comments/:commentId",
+  deleteTicketComment:
+    "/worksphere/api/v1/tickets/:ticketId/comments/:commentId",
+
+  // TICKET LABELS
+  getTicketLabels: "/worksphere/api/v1/tickets/meta/labels",
+  createTicketLabel: "/worksphere/api/v1/tickets/meta/labels",
+  deleteTicketLabel: "/worksphere/api/v1/tickets/meta/labels/:labelId",
+  addLabelToTicket: "/worksphere/api/v1/tickets/:ticketId/labels/:labelId",
+  removeLabelFromTicket: "/worksphere/api/v1/tickets/:ticketId/labels/:labelId",
+
+  // TICKET SPRINTS
+  getTicketSprints: "/worksphere/api/v1/tickets/meta/sprints",
+  createTicketSprint: "/worksphere/api/v1/tickets/meta/sprints",
+  updateTicketSprint: "/worksphere/api/v1/tickets/meta/sprints/:sprintId",
+  deleteTicketSprint: "/worksphere/api/v1/tickets/meta/sprints/:sprintId",
+
+  // TICKET ACTIVITY
+  getTicketActivity: "/worksphere/api/v1/tickets/:ticketId/activity",
+
+  // TICKET ATTACHMENTS
+  getTicketAttachments: "/worksphere/api/v1/tickets/:ticketId/attachments",
+  addTicketAttachment: "/worksphere/api/v1/tickets/:ticketId/attachments",
+  deleteTicketAttachment:
+    "/worksphere/api/v1/tickets/:ticketId/attachments/:attachmentId",
 };
 
 export default APIPATHS;

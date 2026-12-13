@@ -631,4 +631,334 @@ export const createTables = async () => {
     CREATE TRIGGER trg_todos_updated_at
     BEFORE UPDATE ON todos FOR EACH ROW EXECUTE FUNCTION update_todos_updated_at();
   `);
+
+  // ============================================
+  // 14. TICKETING SYSTEM
+  // ============================================
+
+  await pool.query(`
+      -- ============================================
+      -- Ticket sequences
+      -- ============================================
+
+      CREATE TABLE IF NOT EXISTS ticket_sequences (
+        organization_id UUID PRIMARY KEY
+          REFERENCES organizations(id) ON DELETE CASCADE,
+        key_prefix VARCHAR(10) NOT NULL DEFAULT 'WS',
+        next_number BIGINT NOT NULL DEFAULT 1 CHECK (next_number > 0),
+        CONSTRAINT valid_ticket_prefix
+          CHECK (key_prefix ~ '^[A-Z][A-Z0-9]{0,9}$')
+      );
+
+      -- ============================================
+      -- Sprints
+      -- ============================================
+
+      CREATE TABLE IF NOT EXISTS ticket_sprints (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id UUID NOT NULL
+          REFERENCES organizations(id) ON DELETE CASCADE,
+        name VARCHAR(255) NOT NULL,
+        goal TEXT,
+        status VARCHAR(20) NOT NULL DEFAULT 'Planned'
+          CHECK (status IN ('Planned', 'Active', 'Completed')),
+        start_date DATE,
+        end_date DATE,
+        created_by UUID NOT NULL
+          REFERENCES organization_members(id),
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+        CONSTRAINT valid_sprint_dates CHECK (
+          start_date IS NULL OR end_date IS NULL OR end_date >= start_date
+        ),
+
+        CONSTRAINT unique_sprint_name_per_org
+          UNIQUE (organization_id, name),
+
+        CONSTRAINT unique_sprint_id_org
+          UNIQUE (id, organization_id)
+      );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_ticket_one_active_sprint_per_org
+        ON ticket_sprints (organization_id)
+        WHERE status = 'Active';
+
+      CREATE INDEX IF NOT EXISTS idx_ticket_sprints_org_status
+        ON ticket_sprints (organization_id, status);
+
+      -- ============================================
+      -- Tickets
+      -- ============================================
+
+      CREATE TABLE IF NOT EXISTS tickets (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id UUID NOT NULL
+          REFERENCES organizations(id) ON DELETE CASCADE,
+        ticket_number BIGINT NOT NULL,
+        ticket_key VARCHAR(30) NOT NULL,
+        parent_ticket_id UUID,
+        title VARCHAR(255) NOT NULL,
+        description TEXT,
+
+        type VARCHAR(30) NOT NULL
+          CHECK (type IN ('Epic', 'Story', 'Task', 'Bug', 'Subtask')),
+
+        status VARCHAR(30) NOT NULL DEFAULT 'Backlog'
+          CHECK (status IN ('Backlog', 'To Do', 'In Progress', 'In Review', 'Done')),
+
+        priority VARCHAR(20) NOT NULL DEFAULT 'Medium'
+          CHECK (priority IN ('Low', 'Medium', 'High', 'Urgent')),
+
+        reporter_id UUID NOT NULL
+          REFERENCES organization_members(id),
+
+        team_id UUID,
+        sprint_id UUID,
+        due_date TIMESTAMP,
+        story_points INTEGER
+          CHECK (story_points IS NULL OR story_points >= 0),
+        resolution TEXT,
+        resolved_at TIMESTAMP,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+        CONSTRAINT unique_ticket_number_per_org
+          UNIQUE (organization_id, ticket_number),
+
+        CONSTRAINT unique_ticket_key_per_org
+          UNIQUE (organization_id, ticket_key),
+
+        CONSTRAINT unique_ticket_id_org
+          UNIQUE (id, organization_id),
+
+        CONSTRAINT no_ticket_self_parent
+          CHECK (parent_ticket_id IS NULL OR parent_ticket_id <> id),
+
+        CONSTRAINT fk_ticket_parent
+          FOREIGN KEY (parent_ticket_id, organization_id)
+          REFERENCES tickets(id, organization_id),
+
+        CONSTRAINT fk_ticket_sprint
+          FOREIGN KEY (sprint_id, organization_id)
+          REFERENCES ticket_sprints(id, organization_id)
+          ON DELETE RESTRICT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_tickets_org_created
+        ON tickets (organization_id, created_at DESC);
+
+      CREATE INDEX IF NOT EXISTS idx_tickets_org_status
+        ON tickets (organization_id, status);
+
+      CREATE INDEX IF NOT EXISTS idx_tickets_org_priority
+        ON tickets (organization_id, priority);
+
+      CREATE INDEX IF NOT EXISTS idx_tickets_reporter
+        ON tickets (reporter_id);
+
+      CREATE INDEX IF NOT EXISTS idx_tickets_parent
+        ON tickets (parent_ticket_id);
+
+      CREATE INDEX IF NOT EXISTS idx_tickets_sprint
+        ON tickets (sprint_id);
+
+      CREATE INDEX IF NOT EXISTS idx_tickets_title_trgm
+        ON tickets USING gin (title gin_trgm_ops);
+
+      -- ============================================
+      -- Multiple ticket assignees
+      -- ============================================
+
+      CREATE TABLE IF NOT EXISTS ticket_assignees (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id UUID NOT NULL,
+        ticket_id UUID NOT NULL,
+        member_id UUID NOT NULL
+          REFERENCES organization_members(id),
+        assigned_by UUID NOT NULL
+          REFERENCES organization_members(id),
+        assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+        CONSTRAINT unique_ticket_member
+          UNIQUE (ticket_id, member_id),
+
+        CONSTRAINT fk_ticket_assignee_ticket
+          FOREIGN KEY (ticket_id, organization_id)
+          REFERENCES tickets(id, organization_id)
+          ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_ticket_assignees_member
+        ON ticket_assignees (organization_id, member_id);
+
+      CREATE INDEX IF NOT EXISTS idx_ticket_assignees_ticket
+        ON ticket_assignees (ticket_id);
+
+      -- ============================================
+      -- Ticket comments
+      -- ============================================
+
+      CREATE TABLE IF NOT EXISTS ticket_comments (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id UUID NOT NULL,
+        ticket_id UUID NOT NULL,
+        author_id UUID NOT NULL
+          REFERENCES organization_members(id),
+        comment TEXT NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+        CONSTRAINT nonempty_ticket_comment
+          CHECK (length(trim(comment)) > 0),
+
+        CONSTRAINT fk_ticket_comment_ticket
+          FOREIGN KEY (ticket_id, organization_id)
+          REFERENCES tickets(id, organization_id)
+          ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_ticket_comments_ticket_created
+        ON ticket_comments (ticket_id, created_at ASC);
+
+      -- ============================================
+      -- Ticket attachments
+      -- ============================================
+
+      CREATE TABLE IF NOT EXISTS ticket_attachments (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id UUID NOT NULL,
+        ticket_id UUID NOT NULL,
+        uploaded_by UUID NOT NULL
+          REFERENCES organization_members(id),
+        file_name VARCHAR(255) NOT NULL,
+        file_url TEXT NOT NULL,
+        file_type VARCHAR(100),
+        file_size BIGINT
+          CHECK (file_size IS NULL OR file_size >= 0),
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+        CONSTRAINT fk_ticket_attachment_ticket
+          FOREIGN KEY (ticket_id, organization_id)
+          REFERENCES tickets(id, organization_id)
+          ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_ticket_attachments_ticket
+        ON ticket_attachments (ticket_id);
+
+      -- ============================================
+      -- Ticket labels
+      -- ============================================
+
+      CREATE TABLE IF NOT EXISTS ticket_labels (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id UUID NOT NULL
+          REFERENCES organizations(id) ON DELETE CASCADE,
+        name VARCHAR(100) NOT NULL,
+        color VARCHAR(20),
+        created_by UUID NOT NULL
+          REFERENCES organization_members(id),
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+        CONSTRAINT unique_ticket_label_per_org
+          UNIQUE (organization_id, name),
+
+        CONSTRAINT unique_ticket_label_id_org
+          UNIQUE (id, organization_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_ticket_labels_org
+        ON ticket_labels (organization_id);
+
+      -- ============================================
+      -- Ticket-label mapping
+      -- ============================================
+
+      CREATE TABLE IF NOT EXISTS ticket_label_mapping (
+        organization_id UUID NOT NULL,
+        ticket_id UUID NOT NULL,
+        label_id UUID NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+        PRIMARY KEY (ticket_id, label_id),
+
+        CONSTRAINT fk_ticket_label_map_ticket
+          FOREIGN KEY (ticket_id, organization_id)
+          REFERENCES tickets(id, organization_id)
+          ON DELETE CASCADE,
+
+        CONSTRAINT fk_ticket_label_map_label
+          FOREIGN KEY (label_id, organization_id)
+          REFERENCES ticket_labels(id, organization_id)
+          ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_ticket_label_mapping_label
+        ON ticket_label_mapping (label_id);
+
+      -- ============================================
+      -- Ticket activity history
+      -- ============================================
+
+      CREATE TABLE IF NOT EXISTS ticket_activity (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id UUID NOT NULL,
+        ticket_id UUID NOT NULL,
+        actor_id UUID NOT NULL
+          REFERENCES organization_members(id),
+        action VARCHAR(50) NOT NULL,
+        field_name VARCHAR(100),
+        old_value JSONB,
+        new_value JSONB,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+        CONSTRAINT fk_ticket_activity_ticket
+          FOREIGN KEY (ticket_id, organization_id)
+          REFERENCES tickets(id, organization_id)
+          ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_ticket_activity_ticket_created
+        ON ticket_activity (ticket_id, created_at DESC);
+
+      -- ============================================
+      -- Ticket updated_at triggers
+      -- ============================================
+
+      CREATE OR REPLACE FUNCTION update_ticketing_updated_at()
+      RETURNS TRIGGER AS $$
+      BEGIN
+        NEW.updated_at = CURRENT_TIMESTAMP;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql;
+
+      DO $$
+      DECLARE
+        tbl TEXT;
+      BEGIN
+        FOREACH tbl IN ARRAY ARRAY[
+          'tickets',
+          'ticket_sprints',
+          'ticket_comments'
+        ]
+        LOOP
+          EXECUTE format(
+            'DROP TRIGGER IF EXISTS trg_%I_updated_at ON %I',
+            tbl,
+            tbl
+          );
+
+          EXECUTE format(
+            'CREATE TRIGGER trg_%I_updated_at
+             BEFORE UPDATE ON %I
+             FOR EACH ROW
+             EXECUTE FUNCTION update_ticketing_updated_at()',
+            tbl,
+            tbl
+          );
+        END LOOP;
+      END $$;
+    `);
 };
