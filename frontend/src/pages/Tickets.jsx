@@ -138,6 +138,11 @@ const Tickets = () => {
   const [sprintFilter, setSprintFilter] = useState("");
   const [assigneeFilter, setAssigneeFilter] = useState("");
 
+  // Drag and drop state
+  const [draggedTicketId, setDraggedTicketId] = useState(null);
+  const [dragOverStatus, setDragOverStatus] = useState(null);
+  const [updatingTicketId, setUpdatingTicketId] = useState(null);
+
   const [pagination, setPagination] = useState({
     page: 1,
     limit: 100,
@@ -292,6 +297,11 @@ const Tickets = () => {
     fetchMembers();
     fetchTickets();
   }, []);
+
+  // Fetch tickets whenever filters or pagination change.
+  useEffect(() => {
+    fetchTickets();
+  }, [fetchTickets]);
 
   // Lock background scrolling while a modal is open.
   useEffect(() => {
@@ -473,7 +483,6 @@ const Tickets = () => {
         setMemberSearch("");
         setShowCreateModal(false);
         setPagination((previous) => ({ ...previous, page: 1 }));
-        await fetchTickets();
       } else {
         setError(response.message || "Unable to create issue");
       }
@@ -484,7 +493,10 @@ const Tickets = () => {
     }
   };
 
+  // Update ticket status through the API.
   const handleStatusChange = async (ticketId, status) => {
+    if (!ticketId || !status) return false;
+
     setError("");
 
     try {
@@ -501,11 +513,72 @@ const Tickets = () => {
         setSelectedTicket((previous) =>
           previous?.id === ticketId ? { ...previous, status } : previous,
         );
-      } else {
-        setError(response.message || "Unable to update status");
+
+        return true;
       }
+
+      setError(response.message || "Unable to update status");
+      return false;
     } catch (err) {
       setError(getErrorMessage(err, "Unable to update status"));
+      return false;
+    }
+  };
+
+  // Drag and drop handlers.
+  const handleDragStart = (event, ticket) => {
+    if (updatingTicketId) {
+      event.preventDefault();
+      return;
+    }
+
+    setDraggedTicketId(ticket.id);
+
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", ticket.id);
+  };
+
+  const handleDragEnd = () => {
+    setDraggedTicketId(null);
+    setDragOverStatus(null);
+  };
+
+  const handleDragOver = (event, status) => {
+    event.preventDefault();
+
+    if (!draggedTicketId || updatingTicketId) return;
+
+    event.dataTransfer.dropEffect = "move";
+    setDragOverStatus(status);
+  };
+
+  const handleDragLeave = (event) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) {
+      setDragOverStatus(null);
+    }
+  };
+
+  const handleDrop = async (event, newStatus) => {
+    event.preventDefault();
+
+    const ticketId =
+      event.dataTransfer.getData("text/plain") || draggedTicketId;
+
+    setDragOverStatus(null);
+    setDraggedTicketId(null);
+
+    if (!ticketId || updatingTicketId) return;
+
+    const draggedTicket = tickets.find((ticket) => ticket.id === ticketId);
+
+    if (!draggedTicket || draggedTicket.status === newStatus) return;
+
+    setUpdatingTicketId(ticketId);
+
+    try {
+      await handleStatusChange(ticketId, newStatus);
+    } finally {
+      setUpdatingTicketId(null);
     }
   };
 
@@ -577,6 +650,7 @@ const Tickets = () => {
 
     window.location.href = url;
   };
+
   const renderAssignees = (assignees) => {
     if (!assignees?.length) {
       return <span className="text-[11px] text-gray-400">Unassigned</span>;
@@ -616,7 +690,14 @@ const Tickets = () => {
   const renderTicketCard = (ticket) => (
     <article
       key={ticket.id}
-      className="group rounded-lg border border-gray-200 bg-white p-3 shadow-sm transition hover:border-indigo-300 hover:shadow-md"
+      draggable={!updatingTicketId}
+      onDragStart={(event) => handleDragStart(event, ticket)}
+      onDragEnd={handleDragEnd}
+      className={`group rounded-lg border border-gray-200 bg-white p-3 shadow-sm transition hover:border-indigo-300 hover:shadow-md ${
+        updatingTicketId === ticket.id
+          ? "cursor-wait opacity-60"
+          : "cursor-grab active:cursor-grabbing"
+      } ${draggedTicketId === ticket.id ? "opacity-40" : ""}`}
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-gray-500">
@@ -682,13 +763,15 @@ const Tickets = () => {
               <span>{formatDate(ticket.due_date)}</span>
             </div>
           )}
+
           {renderAssignees(ticket.assignees)}
         </div>
 
         <select
           value={ticket.status}
+          disabled={updatingTicketId === ticket.id}
           onChange={(e) => handleStatusChange(ticket.id, e.target.value)}
-          className="max-w-[130px] cursor-pointer rounded border-0 bg-transparent text-[10px] font-medium text-gray-500 outline-none hover:bg-gray-50"
+          className="max-w-[130px] cursor-pointer rounded border-0 bg-transparent text-[10px] font-medium text-gray-500 outline-none hover:bg-gray-50 disabled:cursor-wait disabled:opacity-50"
           aria-label={`Change status for ${ticket.ticket_key}`}
         >
           {STATUSES.map((status) => (
@@ -698,11 +781,17 @@ const Tickets = () => {
           ))}
         </select>
       </div>
+
+      {updatingTicketId === ticket.id && (
+        <p className="mt-2 text-[10px] font-medium text-indigo-600">
+          Updating status...
+        </p>
+      )}
     </article>
   );
 
   return (
-    <div className="min-h-screen overflow-y-auto max-h-[100vh] text-gray-800">
+    <div className="min-h-screen max-h-[100vh] overflow-y-auto text-gray-800">
       <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
         <div className="mt-6 flex flex-wrap items-center gap-6 border-b border-gray-100">
           <button
@@ -739,7 +828,7 @@ const Tickets = () => {
         </button>
       </div>
 
-      <main className="mx-auto ">
+      <main className="mx-auto">
         {error && (
           <div className="mb-4 flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}
@@ -892,12 +981,29 @@ const Tickets = () => {
                   </button>
                 </div>
 
-                <div className="flex min-h-[300px] flex-col gap-3 rounded-lg bg-[#ebecf0] p-2">
+                <div
+                  onDragOver={(event) => handleDragOver(event, status)}
+                  onDragLeave={handleDragLeave}
+                  onDrop={(event) => handleDrop(event, status)}
+                  className={`flex min-h-[300px] flex-col gap-3 rounded-lg p-2 transition-colors duration-150 ${
+                    dragOverStatus === status && draggedTicketId
+                      ? "bg-indigo-100 ring-2 ring-inset ring-indigo-400"
+                      : "bg-[#ebecf0]"
+                  }`}
+                >
                   {groupedTickets[status]?.length ? (
                     groupedTickets[status].map(renderTicketCard)
                   ) : (
-                    <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-gray-300 p-5 text-center text-xs text-gray-400">
-                      No issues
+                    <div
+                      className={`flex flex-1 items-center justify-center rounded-md border border-dashed p-5 text-center text-xs transition-colors ${
+                        dragOverStatus === status && draggedTicketId
+                          ? "border-indigo-400 text-indigo-600"
+                          : "border-gray-300 text-gray-400"
+                      }`}
+                    >
+                      {dragOverStatus === status && draggedTicketId
+                        ? "Drop issue here"
+                        : "No issues"}
                     </div>
                   )}
                 </div>

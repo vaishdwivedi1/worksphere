@@ -378,6 +378,176 @@ function AttachmentPreview({ file, onRemove, removable = false }) {
   );
 }
 
+function AssigneeDropdown({
+  members = [],
+  selectedIds = [],
+  onChange,
+  onSave,
+  loading = false,
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const dropdownRef = useRef(null);
+
+  const selectedMembers = members.filter((member) =>
+    selectedIds.includes(String(getMemberId(member))),
+  );
+
+  const filteredMembers = members.filter((member) =>
+    getMemberName(member).toLowerCase().includes(search.toLowerCase()),
+  );
+
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (!dropdownRef.current?.contains(event.target)) {
+        setOpen(false);
+        setSearch("");
+      }
+    };
+
+    document.addEventListener("mousedown", handleClickOutside);
+
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, []);
+
+  const toggleMember = (memberId) => {
+    const id = String(memberId);
+
+    const nextIds = selectedIds.includes(id)
+      ? selectedIds.filter((item) => item !== id)
+      : [...selectedIds, id];
+
+    onChange(nextIds);
+  };
+
+  const removeMember = (memberId) => {
+    onChange(selectedIds.filter((id) => id !== String(memberId)));
+  };
+
+  return (
+    <div className="relative" ref={dropdownRef}>
+      <div className="mb-2 flex flex-wrap gap-2">
+        {selectedMembers.map((member) => {
+          const id = String(getMemberId(member));
+
+          return (
+            <span
+              key={id}
+              className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700"
+            >
+              {getMemberName(member)}
+
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => removeMember(id)}
+                className="rounded-full hover:text-red-600"
+              >
+                <X size={13} />
+              </button>
+            </span>
+          );
+        })}
+      </div>
+
+      <button
+        type="button"
+        disabled={loading}
+        onClick={() => setOpen((previous) => !previous)}
+        className="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 hover:border-gray-300"
+      >
+        <span>
+          {loading
+            ? "Updating assignees..."
+            : selectedIds.length
+              ? `${selectedIds.length} member(s) selected`
+              : "Select assignees"}
+        </span>
+
+        <span className="text-gray-400">{open ? "▲" : "▼"}</span>
+      </button>
+
+      {open && (
+        <div className="absolute left-0 right-0 top-full z-30 mt-2 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl">
+          <div className="border-b border-gray-100 p-2">
+            <input
+              autoFocus
+              type="text"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search members..."
+              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-indigo-400"
+            />
+          </div>
+
+          <div className="max-h-52 overflow-y-auto p-1">
+            {filteredMembers.length ? (
+              filteredMembers.map((member) => {
+                const id = String(getMemberId(member));
+                const checked = selectedIds.includes(id);
+
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => toggleMember(id)}
+                    className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-gray-50"
+                  >
+                    <span
+                      className={`flex h-4 w-4 items-center justify-center rounded border ${
+                        checked
+                          ? "border-indigo-600 bg-indigo-600 text-white"
+                          : "border-gray-300"
+                      }`}
+                    >
+                      {checked && <Check size={11} />}
+                    </span>
+
+                    <span className="min-w-0 flex-1 truncate text-sm text-gray-700">
+                      {getMemberName(member)}
+                    </span>
+                  </button>
+                );
+              })
+            ) : (
+              <p className="px-3 py-5 text-center text-sm text-gray-400">
+                No members found.
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between border-t border-gray-100 p-2">
+            <button
+              type="button"
+              onClick={() => {
+                onChange([]);
+              }}
+              className="px-2 py-1.5 text-xs text-gray-500 hover:text-red-600"
+            >
+              Clear all
+            </button>
+
+            <button
+              type="button"
+              disabled={loading}
+              onClick={async () => {
+                await onSave();
+                setOpen(false);
+                setSearch("");
+              }}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {loading ? "Saving..." : "Apply"}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function TicketDetails() {
   const { ticketId } = useParams();
   const navigate = useNavigate();
@@ -1143,69 +1313,18 @@ export default function TicketDetails() {
 
                 {/* Assignees */}
                 <div>
-                  <label className="mb-1.5 flex items-center gap-2 text-gray-500">
+                  <label className="mb-2 flex items-center gap-2 text-gray-500">
                     <User size={15} />
                     Assignees
                   </label>
 
-                  {assignees.length > 0 && (
-                    <div className="mb-2 space-y-1">
-                      {assignees.map((member) => (
-                        <p
-                          key={getMemberId(member) || member.email}
-                          className="font-medium text-gray-800"
-                        >
-                          {getMemberName(member)}
-                        </p>
-                      ))}
-                    </div>
-                  )}
-
-                  <select
-                    multiple
-                    value={selectedAssigneeIds}
-                    disabled={updatingAssignees || saving}
-                    onChange={handleAssigneeChange}
-                    onBlur={() => {
-                      const currentIds = assignees
-                        .map(getMemberId)
-                        .filter(Boolean);
-
-                      const changed =
-                        currentIds.length !== selectedAssigneeIds.length ||
-                        currentIds.some(
-                          (id) => !selectedAssigneeIds.includes(id),
-                        );
-
-                      if (changed) {
-                        updateAssignees();
-                      }
-                    }}
-                    className="min-h-24 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm"
-                  >
-                    {members.map((member) => {
-                      const memberId = getMemberId(member);
-
-                      if (!memberId) return null;
-
-                      return (
-                        <option key={memberId} value={memberId}>
-                          {getMemberName(member)}
-                        </option>
-                      );
-                    })}
-                  </select>
-
-                  <p className="mt-1 text-xs text-gray-400">
-                    Hold Ctrl (Windows) or Cmd (Mac) to select multiple members.
-                  </p>
-
-                  {updatingAssignees && (
-                    <p className="mt-1 flex items-center gap-1 text-xs text-indigo-600">
-                      <Loader2 size={12} className="animate-spin" />
-                      Updating assignees...
-                    </p>
-                  )}
+                  <AssigneeDropdown
+                    members={members}
+                    selectedIds={selectedAssigneeIds.map(String)}
+                    onChange={setSelectedAssigneeIds}
+                    onSave={() => updateAssignees(selectedAssigneeIds)}
+                    loading={updatingAssignees}
+                  />
                 </div>
 
                 {/* Due date */}
