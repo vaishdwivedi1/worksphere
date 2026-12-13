@@ -567,6 +567,16 @@ const Tickets = () => {
   const hasFilters =
     search || priorityFilter || typeFilter || sprintFilter || assigneeFilter;
 
+  const openTicketPage = (ticketId, newTab = false) => {
+    const url = `/tickets/${ticketId}`;
+
+    if (newTab) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    window.location.href = url;
+  };
   const renderAssignees = (assignees) => {
     if (!assignees?.length) {
       return <span className="text-[11px] text-gray-400">Unassigned</span>;
@@ -616,7 +626,7 @@ const Tickets = () => {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => openViewModal(ticket)}
+            onClick={() => openTicketPage(ticket.id)}
             title="View issue"
             className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
           >
