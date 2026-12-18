@@ -132,6 +132,60 @@ const APIPATHS = {
   addTicketAttachment: "/worksphere/api/v1/tickets/:ticketId/attachments",
   deleteTicketAttachment:
     "/worksphere/api/v1/tickets/:ticketId/attachments/:attachmentId",
+
+  // CHAT - MEMBERS
+  getChatMembers: "/worksphere/api/v1/chat/members",
+
+  // CHAT - CHANNELS
+  discoverChatChannels: "/worksphere/api/v1/chat/channels/discover",
+  joinChatChannel: "/worksphere/api/v1/chat/channels/:conversationId/join",
+
+  // CHAT - CONVERSATIONS
+  getConversations: "/worksphere/api/v1/chat/conversations",
+  createConversation: "/worksphere/api/v1/chat/conversations",
+  getUnreadCounts: "/worksphere/api/v1/chat/conversations/unread",
+  getConversation: "/worksphere/api/v1/chat/conversations/:conversationId",
+  updateConversation: "/worksphere/api/v1/chat/conversations/:conversationId",
+  archiveConversation: "/worksphere/api/v1/chat/conversations/:conversationId",
+  leaveConversation:
+    "/worksphere/api/v1/chat/conversations/:conversationId/leave",
+  updateConversationPreferences:
+    "/worksphere/api/v1/chat/conversations/:conversationId/preferences",
+
+  // CHAT - CONVERSATION MEMBERS
+  addConversationMembers:
+    "/worksphere/api/v1/chat/conversations/:conversationId/members",
+  removeConversationMember:
+    "/worksphere/api/v1/chat/conversations/:conversationId/members/:memberId",
+
+  // CHAT - MESSAGES
+  getMessages: "/worksphere/api/v1/chat/conversations/:conversationId/messages",
+  sendMessage: "/worksphere/api/v1/chat/conversations/:conversationId/messages",
+  markConversationRead:
+    "/worksphere/api/v1/chat/conversations/:conversationId/read",
+  updateMessage: "/worksphere/api/v1/chat/messages/:messageId",
+  deleteMessage: "/worksphere/api/v1/chat/messages/:messageId",
+
+  // CHAT - REACTIONS AND PINS
+  toggleMessageReaction:
+    "/worksphere/api/v1/chat/messages/:messageId/reactions",
+  pinMessage: "/worksphere/api/v1/chat/messages/:messageId/pin",
+  getPinnedMessages:
+    "/worksphere/api/v1/chat/conversations/:conversationId/pins",
+
+  // CHAT - ATTACHMENTS
+  uploadChatAttachment:
+    "/worksphere/api/v1/chat/conversations/:conversationId/attachments",
+
+  // CHAT - SEARCH
+  searchChatMessages: "/worksphere/api/v1/chat/search",
+
+  // CHAT - NOTIFICATIONS
+  getChatNotifications: "/worksphere/api/v1/chat/notifications",
+  markChatNotificationRead:
+    "/worksphere/api/v1/chat/notifications/:notificationId/read",
+  markAllChatNotificationsRead:
+    "/worksphere/api/v1/chat/notifications/read-all",
 };
 
 export default APIPATHS;
