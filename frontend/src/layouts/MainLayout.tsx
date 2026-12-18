@@ -88,16 +88,6 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const getRoleMenus = (role: string) => {
     const roleMenus: Record<string, any[]> = {
       owner: [
-        {
-          icon: LayoutDashboard,
-          label: "Dashboard",
-          path: STATICPATHS.dashboard,
-        },
-        {
-          icon: Building2,
-          label: "Organization",
-          path: STATICPATHS.organization,
-        },
         { icon: Users, label: "Members", path: STATICPATHS.members },
         { icon: UserCog, label: "Teams", path: STATICPATHS.teams },
         {
@@ -108,35 +98,22 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         { icon: Briefcase, label: "Jobs", path: STATICPATHS.jobs },
         { icon: Gauge, label: "Sales", path: STATICPATHS.sales },
         { icon: Megaphone, label: "Marketing", path: STATICPATHS.marketing },
-        { icon: Code, label: "Development", path: STATICPATHS.development },
-        { icon: BarChart3, label: "Reports", path: STATICPATHS.reports },
         { icon: Settings, label: "Settings", path: STATICPATHS.settings },
         { icon: Calendar, label: "Leave", path: STATICPATHS.leave },
         { icon: Calendar, label: "Requests", path: STATICPATHS.requests },
         { icon: Calendar, label: "Todos", path: STATICPATHS.todo },
         { icon: Calendar, label: "Tickets", path: STATICPATHS.tickets },
         { icon: Calendar, label: "Sprints", path: STATICPATHS.sprints },
+        { icon: Calendar, label: "Messaging", path: STATICPATHS.chat },
       ],
       admin: [
-        {
-          icon: LayoutDashboard,
-          label: "Dashboard",
-          path: STATICPATHS.dashboard,
-        },
         { icon: Users, label: "Members", path: STATICPATHS.members },
         { icon: UserCog, label: "Teams", path: STATICPATHS.teams },
         { icon: Users, label: "HR", path: STATICPATHS.hr },
         { icon: Gauge, label: "Sales", path: STATICPATHS.sales },
         { icon: Megaphone, label: "Marketing", path: STATICPATHS.marketing },
-        { icon: Code, label: "Development", path: STATICPATHS.development },
-        { icon: BarChart3, label: "Reports", path: STATICPATHS.reports },
       ],
       hr: [
-        {
-          icon: LayoutDashboard,
-          label: "Dashboard",
-          path: STATICPATHS.dashboard,
-        },
         { icon: Users, label: "Employees", path: STATICPATHS.members },
         { icon: Calendar, label: "Leave", path: STATICPATHS.leave },
         {
@@ -147,11 +124,6 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         { icon: Briefcase, label: "Jobs", path: STATICPATHS.jobs },
       ],
       developer: [
-        {
-          icon: LayoutDashboard,
-          label: "Dashboard",
-          path: STATICPATHS.dashboard,
-        },
         { icon: FolderGit, label: "Projects", path: STATICPATHS.projects },
         { icon: GitBranch, label: "Sprints", path: STATICPATHS.sprints },
         { icon: ListTodo, label: "Tasks", path: STATICPATHS.tasks },
@@ -160,11 +132,6 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         { icon: Rocket, label: "Releases", path: STATICPATHS.releases },
       ],
       sales: [
-        {
-          icon: LayoutDashboard,
-          label: "Dashboard",
-          path: STATICPATHS.dashboard,
-        },
         { icon: Gauge, label: "Leads", path: STATICPATHS.leads },
         {
           icon: UserCheck,
@@ -179,11 +146,6 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         { icon: Award, label: "Performance", path: STATICPATHS.performance },
       ],
       marketing: [
-        {
-          icon: LayoutDashboard,
-          label: "Dashboard",
-          path: STATICPATHS.dashboard,
-        },
         { icon: Megaphone, label: "Campaigns", path: STATICPATHS.campaigns },
         {
           icon: BarChart3,

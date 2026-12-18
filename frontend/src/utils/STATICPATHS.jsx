@@ -9,6 +9,7 @@ const STATICPATHS = {
   organization: "/organization",
   members: "/members",
   teams: "/teams",
+  chat: "/chat",
 
   // HR
   hr: "/hr",

@@ -13,12 +13,19 @@ const allowedMimeTypes = new Set([
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "application/vnd.ms-powerpoint",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/zip",
+  "application/x-zip-compressed",
+  "application/json",
+  "audio/mpeg",
+  "audio/mp4",
+  "video/mp4",
+  "video/webm",
 ]);
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 10 * 1024 * 1024,
+    fileSize: 25 * 1024 * 1024,
     files: 1,
   },
   fileFilter: (req, file, callback) => {

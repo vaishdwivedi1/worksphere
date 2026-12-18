@@ -1,4 +1,6 @@
 import express from "express";
+import { createServer } from "node:http";
+import { Server as SocketIOServer } from "socket.io";
 import dotenv from "dotenv";
 import cors from "cors";
 
@@ -18,18 +20,17 @@ import requestRoutes from "./src/routes/requestRoutes.js";
 import announcementRoutes from "./src/routes/announcementRoutes.js";
 import todoRoutes from "./src/routes/todosRoutes.js";
 import ticketRoutes from "./src/routes/ticketRoutes.js";
+import chatRoutes from "./src/routes/chatRoutes.js";
+import registerChatSocket from "./src/sockets/chatSocket.js";
 
 dotenv.config();
 
 const app = express();
+const allowedOrigins = (process.env.CLIENT_URLS || process.env.CLIENT_URL || "http://localhost:5173").split(",").map((origin) => origin.trim()).filter(Boolean);
+const corsOptions = { origin: allowedOrigins, credentials: true };
 
-app.use(express.json());
-app.use(
-  cors({
-    origin: "http://localhost:5173",
-    credentials: true,
-  }),
-);
+app.use(express.json({ limit: "1mb" }));
+app.use(cors(corsOptions));
 
 // ============================================
 // ROUTES — all under /worksphere/api
@@ -46,10 +47,19 @@ app.use("/worksphere/api", requestRoutes);
 app.use("/worksphere/api", announcementRoutes);
 app.use("/worksphere/api", todoRoutes);
 app.use("/worksphere/api", ticketRoutes);
+app.use("/worksphere/api", chatRoutes);
 
 // Health check
 app.get("/", (req, res) => {
   res.json({ message: "WorkSphere API is running" });
+});
+
+// Centralized API error handling (including validation, upload and Mongo errors)
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  const status = error.status || (error.name === "CastError" || error.name === "ValidationError" ? 400 : error.code === 11000 ? 409 : error.code === "LIMIT_FILE_SIZE" ? 413 : 500);
+  console.error("API error:", error.message);
+  res.status(status).json({ success: false, message: status >= 500 ? "Internal server error" : error.message });
 });
 
 // 404 handler — MUST be last, after all routes
@@ -61,6 +71,13 @@ app.use((req, res) => {
 });
 
 const PORT = process.env.PORT || 5000;
+const httpServer = createServer(app);
+const io = new SocketIOServer(httpServer, {
+  cors: corsOptions,
+  maxHttpBufferSize: 1e6,
+});
+app.set("io", io);
+registerChatSocket(io);
 
 const startServer = async () => {
   try {
@@ -72,7 +89,7 @@ const startServer = async () => {
 
     await connectMongoDB();
 
-    app.listen(PORT, () => {
+    httpServer.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
     });
   } catch (error) {
