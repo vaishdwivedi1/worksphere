@@ -1,43 +1,87 @@
 import express from "express";
 import verifyToken from "../middlewares/authMiddleware.js";
 import upload from "../middlewares/ticketUploadMiddleware.js";
+import APIPATHS from "../utils/APIPATHS.js";
+
 import {
-  addConversationMembers, archiveConversation, createConversation, deleteMessage,
-  discoverPublicChannels, getOrganizationChatMembers, joinPublicChannel, leaveConversation, updateConversationPreferences,
-  getConversation, getUnreadCounts, listConversations, listMessages,
-  listPinnedMessages, markConversationRead, pinMessage, removeConversationMember,
-  searchMessages, sendMessage, toggleReaction, updateConversation, updateMessage,
-  uploadChatAttachment, listChatNotifications, markChatNotificationRead, markAllChatNotificationsRead,
+  addConversationMembers,
+  archiveConversation,
+  createConversation,
+  deleteMessage,
+  discoverPublicChannels,
+  getOrganizationChatMembers,
+  joinPublicChannel,
+  leaveConversation,
+  updateConversationPreferences,
+  getConversation,
+  getUnreadCounts,
+  listConversations,
+  listMessages,
+  listPinnedMessages,
+  markConversationRead,
+  pinMessage,
+  removeConversationMember,
+  searchMessages,
+  sendMessage,
+  toggleReaction,
+  updateConversation,
+  updateMessage,
+  uploadChatAttachment,
+  listChatNotifications,
+  markChatNotificationRead,
+  markAllChatNotificationsRead,
 } from "../controllers/chatController.js";
 
 const router = express.Router();
+
 router.use(verifyToken);
 
-router.get("/v1/chat/notifications", listChatNotifications);
-router.patch("/v1/chat/notifications/read-all", markAllChatNotificationsRead);
-router.patch("/v1/chat/notifications/:notificationId/read", markChatNotificationRead);
-router.get("/v1/chat/members", getOrganizationChatMembers);
-router.get("/v1/chat/channels/discover", discoverPublicChannels);
-router.post("/v1/chat/channels/:conversationId/join", joinPublicChannel);
-router.get("/v1/chat/conversations", listConversations);
-router.post("/v1/chat/conversations", createConversation);
-router.get("/v1/chat/conversations/unread", getUnreadCounts);
-router.get("/v1/chat/search", searchMessages);
-router.get("/v1/chat/conversations/:conversationId", getConversation);
-router.patch("/v1/chat/conversations/:conversationId", updateConversation);
-router.delete("/v1/chat/conversations/:conversationId", archiveConversation);
-router.post("/v1/chat/conversations/:conversationId/leave", leaveConversation);
-router.patch("/v1/chat/conversations/:conversationId/preferences", updateConversationPreferences);
-router.post("/v1/chat/conversations/:conversationId/members", addConversationMembers);
-router.delete("/v1/chat/conversations/:conversationId/members/:memberId", removeConversationMember);
-router.get("/v1/chat/conversations/:conversationId/messages", listMessages);
-router.post("/v1/chat/conversations/:conversationId/messages", sendMessage);
-router.post("/v1/chat/conversations/:conversationId/read", markConversationRead);
-router.post("/v1/chat/conversations/:conversationId/attachments", upload.single("file"), uploadChatAttachment);
-router.get("/v1/chat/conversations/:conversationId/pins", listPinnedMessages);
-router.post("/v1/chat/messages/:messageId/reactions", toggleReaction);
-router.patch("/v1/chat/messages/:messageId", updateMessage);
-router.delete("/v1/chat/messages/:messageId", deleteMessage);
-router.post("/v1/chat/messages/:messageId/pin", pinMessage);
+router.get(APIPATHS.getChatNotifications, listChatNotifications);
+router.patch(
+  APIPATHS.markAllChatNotificationsRead,
+  markAllChatNotificationsRead,
+);
+router.patch(APIPATHS.markChatNotificationRead, markChatNotificationRead);
+
+router.get(APIPATHS.getChatMembers, getOrganizationChatMembers);
+
+router.get(APIPATHS.discoverPublicChannels, discoverPublicChannels);
+router.post(APIPATHS.joinPublicChannel, joinPublicChannel);
+
+router.get(APIPATHS.getConversations, listConversations);
+router.post(APIPATHS.createConversation, createConversation);
+router.get(APIPATHS.getUnreadChatCounts, getUnreadCounts);
+router.get(APIPATHS.searchChatMessages, searchMessages);
+
+router.get(APIPATHS.getConversation, getConversation);
+router.patch(APIPATHS.updateConversation, updateConversation);
+router.delete(APIPATHS.archiveConversation, archiveConversation);
+
+router.post(APIPATHS.leaveConversation, leaveConversation);
+router.patch(
+  APIPATHS.updateConversationPreferences,
+  updateConversationPreferences,
+);
+
+router.post(APIPATHS.addConversationMembers, addConversationMembers);
+router.delete(APIPATHS.removeConversationMember, removeConversationMember);
+
+router.get(APIPATHS.getMessages, listMessages);
+router.post(APIPATHS.sendMessage, sendMessage);
+
+router.post(APIPATHS.markConversationRead, markConversationRead);
+
+router.post(
+  APIPATHS.uploadChatAttachment,
+  upload.single("file"),
+  uploadChatAttachment,
+);
+
+router.get(APIPATHS.getPinnedMessages, listPinnedMessages);
+
+router.post(APIPATHS.toggleMessageReaction, toggleReaction);
+router.patch(APIPATHS.updateMessage, updateMessage);
+router.delete(APIPATHS.deleteMessage, deleteMessage);
+router.post(APIPATHS.pinMessage, pinMessage);
 
 export default router;

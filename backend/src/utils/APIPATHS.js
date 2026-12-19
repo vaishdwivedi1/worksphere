@@ -133,6 +133,84 @@ const APIPATHS = {
   getTicketAttachments: "/v1/tickets/:ticketId/attachments",
   addTicketAttachment: "/v1/tickets/:ticketId/attachments",
   deleteTicketAttachment: "/v1/tickets/:ticketId/attachments/:attachmentId",
+
+  // ============================================
+  // SALES & MARKETING / CRM
+  // ============================================
+
+  getSalesMarketingOverview: "/v1/crm/overview",
+  getCrmMembers: "/v1/crm/members",
+
+  // LEADS
+  getLeads: "/v1/crm/leads",
+  createLead: "/v1/crm/leads",
+  updateLead: "/v1/crm/leads/:id",
+  deleteLead: "/v1/crm/leads/:id",
+
+  // DEALS
+  getDeals: "/v1/crm/deals",
+  createDeal: "/v1/crm/deals",
+  updateDeal: "/v1/crm/deals/:id",
+
+  // ACTIVITIES
+  getActivities: "/v1/crm/activities",
+  createActivity: "/v1/crm/activities",
+  toggleActivity: "/v1/crm/activities/:id/toggle",
+
+  // CAMPAIGNS
+  getCampaigns: "/v1/crm/campaigns",
+  createCampaign: "/v1/crm/campaigns",
+  updateCampaign: "/v1/crm/campaigns/:id",
+
+  // ============================================
+  // MESSAGING SYSTEM
+  // ============================================
+
+  // NOTIFICATIONS
+  getChatNotifications: "/v1/chat/notifications",
+  markAllChatNotificationsRead: "/v1/chat/notifications/read-all",
+  markChatNotificationRead: "/v1/chat/notifications/:notificationId/read",
+
+  // MEMBERS
+  getChatMembers: "/v1/chat/members",
+
+  // CHANNELS
+  discoverPublicChannels: "/v1/chat/channels/discover",
+  joinPublicChannel: "/v1/chat/channels/:conversationId/join",
+
+  // CONVERSATIONS
+  getConversations: "/v1/chat/conversations",
+  createConversation: "/v1/chat/conversations",
+  getUnreadChatCounts: "/v1/chat/conversations/unread",
+  searchChatMessages: "/v1/chat/search",
+
+  getConversation: "/v1/chat/conversations/:conversationId",
+  updateConversation: "/v1/chat/conversations/:conversationId",
+  archiveConversation: "/v1/chat/conversations/:conversationId",
+  leaveConversation: "/v1/chat/conversations/:conversationId/leave",
+  updateConversationPreferences:
+    "/v1/chat/conversations/:conversationId/preferences",
+
+  // CONVERSATION MEMBERS
+  addConversationMembers: "/v1/chat/conversations/:conversationId/members",
+  removeConversationMember:
+    "/v1/chat/conversations/:conversationId/members/:memberId",
+
+  // MESSAGES
+  getMessages: "/v1/chat/conversations/:conversationId/messages",
+  sendMessage: "/v1/chat/conversations/:conversationId/messages",
+  markConversationRead: "/v1/chat/conversations/:conversationId/read",
+
+  updateMessage: "/v1/chat/messages/:messageId",
+  deleteMessage: "/v1/chat/messages/:messageId",
+  toggleMessageReaction: "/v1/chat/messages/:messageId/reactions",
+  pinMessage: "/v1/chat/messages/:messageId/pin",
+
+  // ATTACHMENTS
+  uploadChatAttachment: "/v1/chat/conversations/:conversationId/attachments",
+
+  // PINNED MESSAGES
+  getPinnedMessages: "/v1/chat/conversations/:conversationId/pins",
 };
 
 export default APIPATHS;
