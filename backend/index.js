@@ -2,6 +2,7 @@ import express from "express";
 import { createServer } from "node:http";
 import { Server as SocketIOServer } from "socket.io";
 import dotenv from "dotenv";
+import { readFile } from "node:fs/promises";
 import cors from "cors";
 
 import connectMongoDB from "./src/config/mongodb.js";
@@ -21,6 +22,7 @@ import announcementRoutes from "./src/routes/announcementRoutes.js";
 import todoRoutes from "./src/routes/todosRoutes.js";
 import ticketRoutes from "./src/routes/ticketRoutes.js";
 import chatRoutes from "./src/routes/chatRoutes.js";
+import salesMarketingRoutes from "./src/routes/salesMarketingRoutes.js";
 import registerChatSocket from "./src/sockets/chatSocket.js";
 
 dotenv.config();
@@ -48,6 +50,7 @@ app.use("/worksphere/api", announcementRoutes);
 app.use("/worksphere/api", todoRoutes);
 app.use("/worksphere/api", ticketRoutes);
 app.use("/worksphere/api", chatRoutes);
+app.use("/worksphere/api", salesMarketingRoutes);
 
 // Health check
 app.get("/", (req, res) => {
@@ -85,7 +88,9 @@ const startServer = async () => {
     console.log("PostgreSQL connected");
 
     await createTables();
-    console.log("PostgreSQL tables initialized");
+    const salesMarketingSql = await readFile(new URL("./src/postgresData/salesMarketing.sql", import.meta.url), "utf8");
+    await pool.query(salesMarketingSql);
+    console.log("PostgreSQL tables initialized (including Sales & Marketing)");
 
     await connectMongoDB();
 
