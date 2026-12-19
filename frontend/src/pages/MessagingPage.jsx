@@ -47,6 +47,8 @@ import {
   updateMessageInList,
   upsertMessage,
 } from "../utils/common";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 const Avatar = ({ person, size = "md", showStatus = false }) => {
   const sizes = {
@@ -142,6 +144,17 @@ const MessagingPage = () => {
 
   const [newChannelName, setNewChannelName] = useState("");
   const [newChannelDescription, setNewChannelDescription] = useState("");
+
+  const [pendingAttachments, setPendingAttachments] = useState([]);
+  const [uploadingAttachments, setUploadingAttachments] = useState(false);
+
+  const [showComposerEmoji, setShowComposerEmoji] = useState(false);
+  const [showMentionSuggestions, setShowMentionSuggestions] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState("");
+
+  const [selectedMentions, setSelectedMentions] = useState([]);
+
+  const fileInputRef = useRef(null);
 
   const socketRef = useRef(null);
   const inputRef = useRef(null);
@@ -1319,35 +1332,6 @@ const MessagingPage = () => {
       );
     }
   };
-
-  const joinChannel = async (conversation) => {
-    try {
-      const url = APIPATHS.joinChatChannel.replace(
-        ":conversationId",
-        encodeURIComponent(String(getConversationId(conversation))),
-      );
-
-      const response = await api.post(url, {});
-
-      const joined = response.data || response;
-
-      setConversations((previous) => [
-        joined,
-        ...previous.filter(
-          (item) => getConversationId(item) !== getConversationId(joined),
-        ),
-      ]);
-
-      selectConversation(joined);
-    } catch (err) {
-      setError(
-        error?.response?.data?.message ||
-          error?.message ||
-          "Something went wrong",
-      );
-    }
-  };
-
   const openAddMembers = () => {
     if (!isChannel) return;
 
@@ -1452,6 +1436,219 @@ const MessagingPage = () => {
         block: "center",
       });
     });
+  };
+
+  const insertAtCursor = (text) => {
+    const textarea = inputRef.current;
+
+    if (!textarea) {
+      handleTyping(messageText + text);
+      return;
+    }
+
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+
+    const updated = messageText.slice(0, start) + text + messageText.slice(end);
+
+    handleTyping(updated);
+
+    requestAnimationFrame(() => {
+      textarea.focus();
+      textarea.setSelectionRange(start + text.length, start + text.length);
+    });
+  };
+
+  const applyFormatting = (type) => {
+    const textarea = inputRef.current;
+
+    if (!textarea) return;
+
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+
+    const selectedText = messageText.slice(start, end);
+
+    let prefix = "";
+    let suffix = "";
+
+    if (type === "bold") {
+      prefix = "**";
+      suffix = "**";
+    } else if (type === "italic") {
+      prefix = "*";
+      suffix = "*";
+    } else if (type === "bullet") {
+      const lineStart = messageText.lastIndexOf("\n", start - 1) + 1;
+
+      const updated =
+        messageText.slice(0, lineStart) + "- " + messageText.slice(lineStart);
+
+      handleTyping(updated);
+
+      requestAnimationFrame(() => {
+        textarea.focus();
+        textarea.setSelectionRange(start + 2, end + 2);
+      });
+
+      return;
+    }
+
+    const replacement = selectedText
+      ? `${prefix}${selectedText}${suffix}`
+      : `${prefix}${suffix}`;
+
+    const updated =
+      messageText.slice(0, start) + replacement + messageText.slice(end);
+
+    handleTyping(updated);
+
+    requestAnimationFrame(() => {
+      textarea.focus();
+
+      if (selectedText) {
+        textarea.setSelectionRange(start, start + replacement.length);
+      } else {
+        textarea.setSelectionRange(
+          start + prefix.length,
+          start + prefix.length,
+        );
+      }
+    });
+  };
+
+  const insertEmoji = (emoji) => {
+    insertAtCursor(emoji);
+    setShowComposerEmoji(false);
+  };
+
+  const handleMentionInput = (value) => {
+    handleTyping(value);
+
+    const textarea = inputRef.current;
+    const cursor = textarea?.selectionStart ?? value.length;
+
+    const textBeforeCursor = value.slice(0, cursor);
+    const match = textBeforeCursor.match(/@([a-zA-Z0-9._-]*)$/);
+
+    if (match) {
+      setMentionQuery(match[1].toLowerCase());
+      setShowMentionSuggestions(true);
+    } else {
+      setShowMentionSuggestions(false);
+      setMentionQuery("");
+    }
+  };
+
+  const mentionSuggestions = members
+    .filter((member) => {
+      const query = mentionQuery.trim();
+
+      if (!query) return true;
+
+      return (
+        member.name?.toLowerCase().includes(query) ||
+        member.email?.toLowerCase().includes(query)
+      );
+    })
+    .filter((member) => String(member.memberId) !== String(currentMemberId))
+    .slice(0, 8);
+
+  const selectMention = (member) => {
+    const textarea = inputRef.current;
+    const cursor = textarea?.selectionStart ?? messageText.length;
+
+    const beforeCursor = messageText.slice(0, cursor);
+    const afterCursor = messageText.slice(cursor);
+
+    const mentionMatch = beforeCursor.match(/@([a-zA-Z0-9._-]*)$/);
+
+    if (!mentionMatch) return;
+
+    const start = beforeCursor.lastIndexOf("@");
+    const mentionText = `@${member.name} `;
+
+    const updated = messageText.slice(0, start) + mentionText + afterCursor;
+
+    handleTyping(updated);
+
+    setSelectedMentions((previous) => {
+      if (
+        previous.some(
+          (item) => String(item.memberId) === String(member.memberId),
+        )
+      ) {
+        return previous;
+      }
+
+      return [
+        ...previous,
+        {
+          memberId: member.memberId,
+        },
+      ];
+    });
+
+    setShowMentionSuggestions(false);
+    setMentionQuery("");
+
+    requestAnimationFrame(() => {
+      textarea?.focus();
+
+      const newCursor = start + mentionText.length;
+      textarea?.setSelectionRange(newCursor, newCursor);
+    });
+  };
+
+  const uploadAttachments = async () => {
+    if (!pendingAttachments.length) return [];
+
+    const conversationId = getConversationId(activeConversation);
+
+    setUploadingAttachments(true);
+
+    try {
+      const uploadedFiles = [];
+
+      for (const file of pendingAttachments) {
+        const formData = new FormData();
+        formData.append("file", file);
+
+        const response = await POSTMethod(
+          APIPaths.uploadChatAttachment.replace(
+            ":conversationId",
+            conversationId,
+          ),
+          formData,
+          true,
+        );
+
+        const attachment = response?.data?.data;
+
+        if (!attachment?.url) {
+          throw new Error(`Failed to upload ${file.name}`);
+        }
+
+        uploadedFiles.push(attachment);
+      }
+
+      return uploadedFiles;
+    } finally {
+      setUploadingAttachments(false);
+    }
+  };
+
+  const handleFileSelection = (event) => {
+    const files = Array.from(event.target.files || []);
+
+    setPendingAttachments((previous) => [...previous, ...files]);
+
+    // Allow selecting the same file again later.
+    event.target.value = "";
+  };
+
+  const removePendingAttachment = (index) => {
+    setPendingAttachments((previous) => previous.filter((_, i) => i !== index));
   };
 
   const renderConversationButton = (conversation, showAvatar = false) => {
@@ -2070,15 +2267,40 @@ const MessagingPage = () => {
                               )}
                             </div>
 
-                            <p
-                              className={`text-[13px] leading-[1.7] mt-1 whitespace-pre-wrap break-words ${
+                            <div
+                              className={`text-[13px] leading-[1.7] mt-1 break-words ${
                                 message.deletedAt
                                   ? "text-gray-400 italic"
                                   : "text-gray-700"
                               }`}
                             >
-                              {message.content}
-                            </p>
+                              <ReactMarkdown
+                                remarkPlugins={[remarkGfm]}
+                                components={{
+                                  p: ({ children }) => (
+                                    <p className="whitespace-pre-wrap mb-1">
+                                      {children}
+                                    </p>
+                                  ),
+                                  strong: ({ children }) => (
+                                    <strong className="font-bold">
+                                      {children}
+                                    </strong>
+                                  ),
+                                  em: ({ children }) => (
+                                    <em className="italic">{children}</em>
+                                  ),
+                                  ul: ({ children }) => (
+                                    <ul className="list-disc pl-5 my-2 space-y-1">
+                                      {children}
+                                    </ul>
+                                  ),
+                                  li: ({ children }) => <li>{children}</li>,
+                                }}
+                              >
+                                {message.content || ""}
+                              </ReactMarkdown>
+                            </div>
 
                             {message.attachments?.map((attachment) => (
                               <a
@@ -2254,7 +2476,7 @@ const MessagingPage = () => {
               </div>
             </div>
 
-            <div className="px-4 md:px-7 pb-5 pt-2 shrink-0">
+            {/* <div className="px-4 md:px-7 pb-5 pt-2 shrink-0">
               <div className="max-w-5xl mx-auto border border-gray-300 rounded-xl overflow-hidden focus-within:border-violet-400 focus-within:ring-2 focus-within:ring-violet-100 transition-all">
                 <textarea
                   ref={inputRef}
@@ -2329,6 +2551,218 @@ const MessagingPage = () => {
                         <Send size={15} />
                       )}
                     </button>
+                  </div>
+                </div>
+              </div>
+            </div> */}
+
+            <div className="px-4 md:px-7 pb-5 pt-2 shrink-0">
+              <div className="max-w-5xl mx-auto relative">
+                {/* Mention suggestions */}
+                {showMentionSuggestions && mentionSuggestions.length > 0 && (
+                  <div className="absolute bottom-full left-0 mb-2 w-full max-w-sm bg-white border border-gray-200 rounded-xl shadow-xl z-30 overflow-hidden">
+                    <div className="px-3 py-2 border-b text-[10px] font-semibold uppercase text-gray-400">
+                      Members
+                    </div>
+
+                    {mentionSuggestions.map((member) => (
+                      <button
+                        key={member.memberId}
+                        onClick={() => selectMention(member)}
+                        className="w-full flex items-center gap-3 px-3 py-2.5 hover:bg-violet-50 text-left"
+                      >
+                        <Avatar person={member} size="sm" />
+
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-gray-800">
+                            {member.name}
+                          </p>
+                          <p className="text-[10px] text-gray-400 truncate">
+                            {member.email}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="border border-gray-300 rounded-xl overflow-visible focus-within:border-violet-400 focus-within:ring-2 focus-within:ring-violet-100">
+                  {/* Composer */}
+                  <textarea
+                    ref={inputRef}
+                    value={messageText}
+                    onChange={(event) => handleMentionInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === "Enter" &&
+                        !event.shiftKey &&
+                        !showMentionSuggestions
+                      ) {
+                        event.preventDefault();
+                        sendMessage();
+                      }
+
+                      if (event.key === "Escape") {
+                        setShowMentionSuggestions(false);
+                        setShowComposerEmoji(false);
+                      }
+                    }}
+                    placeholder={`Message ${isChannel ? "#" : ""}${activeName}`}
+                    rows={3}
+                    className="w-full resize-none outline-none px-4 pt-4 pb-2 text-[13px] text-gray-800 placeholder:text-gray-400"
+                  />
+
+                  {/* Pending attachments */}
+                  {pendingAttachments.length > 0 && (
+                    <div className="px-3 py-2 flex flex-wrap gap-2 border-t border-gray-100">
+                      {pendingAttachments.map((file, index) => (
+                        <div
+                          key={`${file.name}-${index}`}
+                          className="flex items-center gap-2 bg-gray-100 rounded-lg px-2.5 py-1.5"
+                        >
+                          <Paperclip size={13} className="text-gray-500" />
+
+                          <span className="text-[11px] max-w-[150px] truncate">
+                            {file.name}
+                          </span>
+
+                          <button
+                            onClick={() => removePendingAttachment(index)}
+                            className="text-gray-400 hover:text-red-500"
+                            title="Remove attachment"
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Toolbar */}
+                  <div className="flex items-center justify-between px-3 pb-3 pt-1">
+                    <div className="flex items-center gap-1 relative">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        multiple
+                        className="hidden"
+                        onChange={handleFileSelection}
+                      />
+
+                      <button
+                        onClick={() => fileInputRef.current?.click()}
+                        className="p-2 rounded-md hover:bg-gray-100 text-gray-500"
+                        title="Attach files"
+                      >
+                        <Paperclip size={16} />
+                      </button>
+
+                      <button
+                        onClick={() => applyFormatting("bold")}
+                        className="p-2 rounded-md hover:bg-gray-100 text-gray-500"
+                        title="Bold"
+                      >
+                        <Bold size={15} />
+                      </button>
+
+                      <button
+                        onClick={() => applyFormatting("italic")}
+                        className="p-2 rounded-md hover:bg-gray-100 text-gray-500"
+                        title="Italic"
+                      >
+                        <Italic size={15} />
+                      </button>
+
+                      <button
+                        onClick={() => applyFormatting("bullet")}
+                        className="p-2 rounded-md hover:bg-gray-100 text-gray-500"
+                        title="Bullet list"
+                      >
+                        <List size={16} />
+                      </button>
+
+                      <div className="h-5 w-px bg-gray-200 mx-1" />
+
+                      {/* Emoji picker */}
+                      <div className="relative">
+                        <button
+                          onClick={() =>
+                            setShowComposerEmoji((previous) => !previous)
+                          }
+                          className="p-2 rounded-md hover:bg-gray-100 text-gray-500"
+                          title="Insert emoji"
+                        >
+                          <Smile size={16} />
+                        </button>
+
+                        {showComposerEmoji && (
+                          <div className="absolute bottom-full left-0 mb-2 bg-white border border-gray-200 rounded-xl shadow-xl p-2 z-40 grid grid-cols-6 gap-1 w-[210px]">
+                            {[
+                              "😀",
+                              "😂",
+                              "🤣",
+                              "😊",
+                              "😍",
+                              "🥳",
+                              "👍",
+                              "👎",
+                              "👏",
+                              "🙏",
+                              "❤️",
+                              "🔥",
+                              "🚀",
+                              "🎉",
+                              "👀",
+                              "💯",
+                              "🤔",
+                              "😎",
+                            ].map((emoji) => (
+                              <button
+                                key={emoji}
+                                onClick={() => insertEmoji(emoji)}
+                                className="h-8 w-8 rounded hover:bg-violet-50 text-lg"
+                              >
+                                {emoji}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <button
+                        onClick={() => {
+                          insertAtCursor("@");
+                          setShowMentionSuggestions(true);
+                          setMentionQuery("");
+                        }}
+                        className="p-2 rounded-md hover:bg-gray-100 text-gray-500"
+                        title="Mention someone"
+                      >
+                        <AtSign size={16} />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <span className="hidden sm:block text-[10px] text-gray-400">
+                        Enter to send · Shift + Enter for new line
+                      </span>
+
+                      <button
+                        onClick={sendMessage}
+                        disabled={
+                          (!messageText.trim() && !pendingAttachments.length) ||
+                          sending ||
+                          uploadingAttachments
+                        }
+                        className="h-8 w-9 flex items-center justify-center rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:bg-gray-200 disabled:text-gray-400"
+                      >
+                        {sending || uploadingAttachments ? (
+                          <Loader2 size={15} className="animate-spin" />
+                        ) : (
+                          <Send size={15} />
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>

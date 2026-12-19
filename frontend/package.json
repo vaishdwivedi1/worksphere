@@ -28,10 +28,12 @@
     "react-flagkit": "^2.0.4",
     "react-hook-form": "^7.82.0",
     "react-hot-toast": "^2.6.0",
+    "react-markdown": "^10.1.0",
     "react-phone-number-input": "^3.4.18",
     "react-redux": "^9.3.0",
     "react-router-dom": "^7.18.3",
     "react-toastify": "^11.1.0",
+    "remark-gfm": "^4.0.1",
     "socket.io-client": "^4.8.4",
     "tailwindcss": "^4.3.3",
     "zod": "^4.4.3"
