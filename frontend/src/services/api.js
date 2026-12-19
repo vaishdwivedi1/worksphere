@@ -1,6 +1,6 @@
 // src/services/api.js
 
-const API_BASE_URL = "http://localhost:5000";
+export const API_BASE_URL = "http://localhost:5000";
 
 // Optional explicit override (kept for compatibility)
 let authToken = null;

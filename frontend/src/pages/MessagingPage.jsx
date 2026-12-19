@@ -1,220 +1,52 @@
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
 import {
-  Hash,
-  Plus,
-  Search,
-  ChevronDown,
-  ChevronRight,
-  MessageSquare,
-  Headphones,
-  MoreHorizontal,
-  Paperclip,
-  Smile,
-  Send,
   AtSign,
   Bold,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Edit2,
+  Hash,
+  Headphones,
+  Info,
   Italic,
   List,
-  Menu,
-  X,
-  Pin,
-  Reply,
-  Edit2,
-  Trash2,
-  Phone,
-  Video,
-  Info,
   Loader2,
-  Users,
+  Menu,
+  MessageSquare,
+  MoreHorizontal,
+  Paperclip,
+  Phone,
+  Pin,
+  Plus,
+  Reply,
+  Search,
+  Send,
+  Smile,
+  Trash2,
   UserPlus,
-  Check,
+  Users,
+  Video,
+  X,
 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { io } from "socket.io-client";
-import { api } from "../services/api";
-
-const SOCKET_URL = "http://localhost:5000";
-const CHAT = "/worksphere/api/v1/chat";
-
-const endpoints = {
-  members: `${CHAT}/members`,
-  conversations: `${CHAT}/conversations`,
-  unread: `${CHAT}/conversations/unread`,
-  createConversation: `${CHAT}/conversations`,
-  discoverChannels: `${CHAT}/channels/discover`,
-  messages: (id) => `${CHAT}/conversations/${id}/messages`,
-  read: (id) => `${CHAT}/conversations/${id}/read`,
-  joinChannel: (id) => `${CHAT}/channels/${id}/join`,
-  channelMembers: (id) => `${CHAT}/conversations/${id}/members`,
-  editMessage: (id) => `${CHAT}/messages/${id}`,
-  deleteMessage: (id) => `${CHAT}/messages/${id}`,
-  reaction: (id) => `${CHAT}/messages/${id}/reactions`,
-};
-
-const getData = (response) => {
-  if (!response) return response;
-
-  // Your api.js returns the parsed fetch response directly.
-  // Backend response format: { success: true, data: ... }
-  if (Object.prototype.hasOwnProperty.call(response, "data")) {
-    return response.data;
-  }
-
-  return response;
-};
-
-const getError = (error) =>
-  error?.data?.message ||
-  error?.response?.data?.message ||
-  error?.message ||
-  "Something went wrong";
-
-const getToken = () => localStorage.getItem("authToken");
-
-const getStoredUser = () => {
-  try {
-    return JSON.parse(
-      localStorage.getItem("user") || localStorage.getItem("userData") || "{}",
-    );
-  } catch {
-    return {};
-  }
-};
-
-const getJwtPayload = () => {
-  try {
-    const token = getToken();
-    if (!token) return {};
-
-    const payload = token.split(".")[1];
-    if (!payload) return {};
-
-    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
-
-    return JSON.parse(atob(padded));
-  } catch {
-    return {};
-  }
-};
-
-const getKnownMemberId = (user, jwt) =>
-  user?.memberId ||
-  user?.organizationMemberId ||
-  user?.organization_member_id ||
-  jwt?.memberId ||
-  jwt?.organizationMemberId ||
-  jwt?.organization_member_id ||
-  null;
-
-const getId = (item) => item?._id || item?.id || null;
-
-const getMessageId = (message) => String(message?._id || message?.id || "");
-
-const getConversationId = (conversation) =>
-  String(conversation?._id || conversation?.id || "");
-
-const getConversationMemberId = (member) => {
-  if (!member) return null;
-
-  if (typeof member === "object") {
-    return member.memberId || member._id || member.id || null;
-  }
-
-  return member;
-};
-
-const normalizeMessage = (message) => {
-  if (!message) return message;
-
-  const rawSenderId = message.senderId;
-
-  return {
-    ...message,
-    _id: message._id || message.id,
-    senderId:
-      (typeof rawSenderId === "object"
-        ? rawSenderId?.memberId || rawSenderId?._id || rawSenderId?.id
-        : rawSenderId) ||
-      message.sender?.memberId ||
-      message.sender?._id ||
-      message.sender?.id,
-  };
-};
-
-const upsertMessage = (previous, incoming) => {
-  const message = normalizeMessage(incoming);
-  if (!message) return previous;
-
-  const messageId = getMessageId(message);
-
-  const existingIndex = previous.findIndex(
-    (item) =>
-      getMessageId(item) === messageId ||
-      (message.clientMessageId &&
-        item.clientMessageId === message.clientMessageId),
-  );
-
-  if (existingIndex === -1) return [...previous, message];
-
-  const updated = [...previous];
-  updated[existingIndex] = {
-    ...updated[existingIndex],
-    ...message,
-  };
-
-  return updated;
-};
-
-const updateMessageInList = (previous, messageId, updater) =>
-  previous.map((item) =>
-    getMessageId(item) === String(messageId) ? updater(item) : item,
-  );
-
-const initials = (name = "") =>
-  name
-    .split(" ")
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0])
-    .join("")
-    .toUpperCase() || "?";
-
-const COLORS = [
-  "bg-violet-600",
-  "bg-orange-500",
-  "bg-pink-500",
-  "bg-blue-600",
-  "bg-emerald-600",
-  "bg-cyan-600",
-];
-
-const colorFor = (value = "") => {
-  let hash = 0;
-
-  for (let i = 0; i < value.length; i++) {
-    hash = value.charCodeAt(i) + ((hash << 5) - hash);
-  }
-
-  return COLORS[Math.abs(hash) % COLORS.length];
-};
-
-const formatTime = (date) => {
-  if (!date) return "";
-
-  const parsed = new Date(date);
-  if (Number.isNaN(parsed.getTime())) return "";
-
-  return parsed.toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-};
+import { api, API_BASE_URL } from "../services/api";
+import APIPATHS from "../utils/APIPATHS";
+import {
+  colorFor,
+  formatTime,
+  getConversationId,
+  getConversationMemberId,
+  getJwtPayload,
+  getKnownMemberId,
+  getMessageId,
+  getStoredUser,
+  getToken,
+  initials,
+  normalizeMessage,
+  updateMessageInList,
+  upsertMessage,
+} from "../utils/common";
 
 const Avatar = ({ person, size = "md", showStatus = false }) => {
   const sizes = {
@@ -287,7 +119,7 @@ const MessagingPage = () => {
   const [showEmoji, setShowEmoji] = useState(null);
   const [showNewChannel, setShowNewChannel] = useState(false);
 
-  // New feature: pinned conversations.
+  // Pinned conversations.
   const [pinnedChats, setPinnedChats] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem("worksphere:pinnedChats") || "[]");
@@ -296,7 +128,13 @@ const MessagingPage = () => {
     }
   });
 
-  // New feature: add members to a channel.
+  // Pinned messages.
+  const [pinnedMessages, setPinnedMessages] = useState([]);
+  const [pinnedMessagesLoading, setPinnedMessagesLoading] = useState(false);
+  const [pinningMessageId, setPinningMessageId] = useState(null);
+  const [showPinnedMessages, setShowPinnedMessages] = useState(false);
+
+  // Add members to a channel.
   const [showAddMembers, setShowAddMembers] = useState(false);
   const [selectedMemberIds, setSelectedMemberIds] = useState([]);
   const [memberSearch, setMemberSearch] = useState("");
@@ -484,8 +322,8 @@ const MessagingPage = () => {
   );
 
   const loadMembers = useCallback(async () => {
-    const response = await api.get(endpoints.members);
-    const data = getData(response);
+    const response = await api.get(APIPATHS.getChatMembers);
+    const data = response.data || response;
     const list = Array.isArray(data) ? data : [];
 
     setMembers(list);
@@ -493,8 +331,8 @@ const MessagingPage = () => {
   }, []);
 
   const loadConversations = useCallback(async () => {
-    const response = await api.get(endpoints.conversations);
-    const data = getData(response);
+    const response = await api.get(APIPATHS.getConversations);
+    const data = response.data || response;
     const list = Array.isArray(data) ? data : [];
 
     setConversations(list);
@@ -503,8 +341,8 @@ const MessagingPage = () => {
 
   const loadUnreadCounts = useCallback(async () => {
     try {
-      const response = await api.get(endpoints.unread);
-      const data = getData(response);
+      const response = await api.get(APIPATHS.getUnreadCounts);
+      const data = response.data || response;
       const counts = {};
 
       (Array.isArray(data) ? data : []).forEach((item) => {
@@ -513,7 +351,13 @@ const MessagingPage = () => {
 
       setUnreadCounts(counts);
     } catch (err) {
-      console.error("Unable to load unread counts:", getError(err));
+      console.error(
+        "Unable to load unread counts:",
+        error?.data?.message ||
+          error?.response?.data?.message ||
+          error?.message ||
+          "Something went wrong",
+      );
     }
   }, []);
 
@@ -527,13 +371,15 @@ const MessagingPage = () => {
 
     try {
       const response = await api.get(
-        `${endpoints.messages(conversationId)}?limit=50`,
+        `${APIPATHS.getMessages.replace(
+          ":conversationId",
+          encodeURIComponent(String(conversationId)),
+        )}?limit=50`,
       );
 
-      // Ignore responses from conversations that are no longer selected.
       if (requestId !== messagesRequestRef.current) return;
 
-      const data = getData(response);
+      const data = response.data || response;
       const list = Array.isArray(data?.messages)
         ? data.messages.map(normalizeMessage)
         : [];
@@ -541,7 +387,11 @@ const MessagingPage = () => {
       setMessages(list);
     } catch (err) {
       if (requestId === messagesRequestRef.current) {
-        setError(getError(err));
+        setError(
+          error?.response?.data?.message ||
+            error?.message ||
+            "Something went wrong",
+        );
         setMessages([]);
       }
     } finally {
@@ -551,11 +401,120 @@ const MessagingPage = () => {
     }
   }, []);
 
+  // Load pinned messages for the selected conversation.
+  const loadPinnedMessages = useCallback(async (conversationId) => {
+    if (!conversationId) {
+      setPinnedMessages([]);
+      return;
+    }
+
+    setPinnedMessagesLoading(true);
+
+    try {
+      const url = APIPATHS.getPinnedMessages.replace(
+        ":conversationId",
+        encodeURIComponent(String(conversationId)),
+      );
+
+      const response = await api.get(url);
+      const data = response.data || response;
+
+      const list = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.messages)
+          ? data.messages
+          : [];
+
+      setPinnedMessages(list.map(normalizeMessage).filter(Boolean));
+    } catch (err) {
+      console.error(
+        "Unable to load pinned messages:",
+        error?.response?.data?.message ||
+          error?.message ||
+          "Something went wrong",
+      );
+      setPinnedMessages([]);
+    } finally {
+      setPinnedMessagesLoading(false);
+    }
+  }, []);
+
+  // Check whether a message is pinned in the active conversation.
+  const isMessagePinned = useCallback(
+    (messageId) =>
+      pinnedMessages.some(
+        (message) => String(getMessageId(message)) === String(messageId),
+      ),
+    [pinnedMessages],
+  );
+
+  // Pin or unpin a message.
+  // The backend endpoint toggles the pin state.
+  const togglePinMessage = async (message) => {
+    const messageId = getMessageId(message);
+    const conversationId = getConversationId(activeConversation);
+
+    if (!messageId || !conversationId || pinningMessageId) return;
+
+    setPinningMessageId(String(messageId));
+    setError("");
+
+    try {
+      const url = APIPATHS.pinMessage.replace(
+        ":messageId",
+        encodeURIComponent(String(messageId)),
+      );
+
+      const response = await api.post(url, {});
+      const data = response.data || response;
+
+      const updatedMessage = normalizeMessage(data?.message || data);
+
+      if (updatedMessage) {
+        const updatedId = getMessageId(updatedMessage);
+
+        const updater = (item) => ({
+          ...item,
+          ...updatedMessage,
+        });
+
+        setMessages((previous) =>
+          updateMessageInList(previous, updatedId, updater),
+        );
+
+        setThreadReplies((previous) =>
+          updateMessageInList(previous, updatedId, updater),
+        );
+
+        setThreadMessage((previous) =>
+          previous && getMessageId(previous) === String(updatedId)
+            ? updater(previous)
+            : previous,
+        );
+      }
+
+      await loadPinnedMessages(conversationId);
+    } catch (err) {
+      setError(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Something went wrong",
+      );
+    } finally {
+      setPinningMessageId(null);
+    }
+  };
+
   const markRead = useCallback(async (conversationId, messageId) => {
     if (!conversationId) return;
 
     try {
-      await api.post(endpoints.read(conversationId), {
+      const url = APIPATHS.markConversationRead.replace(
+        ":conversationId",
+        encodeURIComponent(String(conversationId)),
+      );
+
+      await api.post(url, {
         ...(messageId ? { messageId } : {}),
       });
 
@@ -564,7 +523,12 @@ const MessagingPage = () => {
         [String(conversationId)]: 0,
       }));
     } catch (err) {
-      console.error("Unable to mark conversation read:", getError(err));
+      console.error(
+        "Unable to mark conversation read:",
+        error?.response?.data?.message ||
+          error?.message ||
+          "Something went wrong",
+      );
     }
   }, []);
 
@@ -605,7 +569,12 @@ const MessagingPage = () => {
           setActiveConversation(firstConversation);
         }
       } catch (err) {
-        if (!cancelled) setError(getError(err));
+        if (!cancelled)
+          setError(
+            error?.response?.data?.message ||
+              error?.message ||
+              "Something went wrong",
+          );
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -631,7 +600,7 @@ const MessagingPage = () => {
       return;
     }
 
-    const socket = io(SOCKET_URL, {
+    const socket = io(API_BASE_URL, {
       auth: { token },
       transports: ["websocket", "polling"],
       reconnection: true,
@@ -691,7 +660,6 @@ const MessagingPage = () => {
       if (!conversationId || !message) return;
 
       const activeId = getConversationId(activeConversationRef.current);
-
       const isActive = activeId === conversationId;
       const rootId = message.threadRootId ? String(message.threadRootId) : null;
 
@@ -757,6 +725,41 @@ const MessagingPage = () => {
       );
     });
 
+    // Keep pinned messages synchronized across connected clients.
+    socket.on("message:pinned", (payload) => {
+      const conversationId = String(payload?.conversationId || "");
+      const activeId = getConversationId(activeConversationRef.current);
+
+      if (!conversationId || conversationId !== activeId) return;
+
+      const message = normalizeMessage(payload?.message);
+
+      if (message) {
+        const messageId = getMessageId(message);
+
+        const updater = (item) => ({
+          ...item,
+          ...message,
+        });
+
+        setMessages((previous) =>
+          updateMessageInList(previous, messageId, updater),
+        );
+
+        setThreadReplies((previous) =>
+          updateMessageInList(previous, messageId, updater),
+        );
+
+        setThreadMessage((previous) =>
+          previous && getMessageId(previous) === String(messageId)
+            ? updater(previous)
+            : previous,
+        );
+      }
+
+      loadPinnedMessages(conversationId);
+    });
+
     socket.on("message:deleted", (payload) => {
       const message = normalizeMessage(payload?.message);
       const messageId =
@@ -788,6 +791,8 @@ const MessagingPage = () => {
           ? updater(previous)
           : previous,
       );
+
+      loadPinnedMessages(getConversationId(activeConversationRef.current));
     });
 
     socket.on("message:reaction", (payload) => {
@@ -835,7 +840,6 @@ const MessagingPage = () => {
       loadUnreadCounts();
     });
 
-    // Refresh conversation list when membership changes.
     socket.on("conversation:member_removed", () => {
       loadConversations();
     });
@@ -852,16 +856,23 @@ const MessagingPage = () => {
         socketRef.current = null;
       }
     };
-  }, [loadUnreadCounts, markRead, loadConversations]);
+  }, [loadUnreadCounts, markRead, loadConversations, loadPinnedMessages]);
 
-  // Join selected conversation and load messages.
+  // Join selected conversation and load messages and pinned messages.
   useEffect(() => {
     const conversationId = getConversationId(activeConversation);
-    if (!conversationId) return;
+
+    if (!conversationId) {
+      setPinnedMessages([]);
+      setShowPinnedMessages(false);
+      return;
+    }
 
     activeConversationRef.current = activeConversation;
 
     setMessages([]);
+    setPinnedMessages([]);
+    setShowPinnedMessages(false);
     setTypingUsers([]);
     setShowThread(false);
     setThreadMessage(null);
@@ -880,6 +891,7 @@ const MessagingPage = () => {
     }
 
     loadMessages(conversationId);
+    loadPinnedMessages(conversationId);
 
     return () => {
       socket?.emit("conversation:leave", { conversationId });
@@ -893,7 +905,7 @@ const MessagingPage = () => {
         socket.emit("typing:stop", { conversationId });
       }
     };
-  }, [getConversationId(activeConversation), loadMessages]);
+  }, [getConversationId(activeConversation), loadMessages, loadPinnedMessages]);
 
   useEffect(() => {
     const conversationId = getConversationId(activeConversation);
@@ -927,12 +939,12 @@ const MessagingPage = () => {
     try {
       setError("");
 
-      const response = await api.post(endpoints.createConversation, {
+      const response = await api.post(APIPATHS.createConversation, {
         type: "DIRECT",
         memberIds: [person.memberId],
       });
 
-      const conversation = getData(response);
+      const conversation = response.data || response;
 
       setConversations((previous) => {
         const exists = previous.some(
@@ -950,7 +962,11 @@ const MessagingPage = () => {
 
       selectConversation(conversation);
     } catch (err) {
-      setError(getError(err));
+      setError(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Something went wrong",
+      );
     }
   };
 
@@ -962,14 +978,14 @@ const MessagingPage = () => {
     try {
       setError("");
 
-      const response = await api.post(endpoints.createConversation, {
+      const response = await api.post(APIPATHS.createConversation, {
         type: "CHANNEL",
         name: newChannelName.trim().toLowerCase().replace(/\s+/g, "-"),
         description: newChannelDescription.trim(),
         isPrivate: false,
       });
 
-      const conversation = getData(response);
+      const conversation = response.data || response;
 
       setConversations((previous) => [
         conversation,
@@ -983,7 +999,11 @@ const MessagingPage = () => {
       setNewChannelDescription("");
       setShowNewChannel(false);
     } catch (err) {
-      setError(getError(err));
+      setError(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Something went wrong",
+      );
     }
   };
 
@@ -1002,15 +1022,19 @@ const MessagingPage = () => {
       globalThis.crypto?.randomUUID?.() ||
       `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-    // Use Socket.IO when connected; otherwise fall back to REST.
     if (!socket?.connected) {
       try {
-        const response = await api.post(endpoints.messages(conversationId), {
+        const url = APIPATHS.sendMessage.replace(
+          ":conversationId",
+          encodeURIComponent(String(conversationId)),
+        );
+
+        const response = await api.post(url, {
           content,
           clientMessageId,
         });
 
-        const savedMessage = normalizeMessage(getData(response));
+        const savedMessage = normalizeMessage(response.data || response);
 
         if (savedMessage) {
           setMessages((previous) => upsertMessage(previous, savedMessage));
@@ -1019,7 +1043,11 @@ const MessagingPage = () => {
         setMessageText("");
         inputRef.current?.focus();
       } catch (err) {
-        setError(getError(err));
+        setError(
+          error?.response?.data?.message ||
+            error?.message ||
+            "Something went wrong",
+        );
       } finally {
         setSending(false);
       }
@@ -1085,9 +1113,14 @@ const MessagingPage = () => {
     try {
       setShowEmoji(null);
 
-      const response = await api.post(endpoints.reaction(messageId), { emoji });
+      const url = APIPATHS.toggleMessageReaction.replace(
+        ":messageId",
+        encodeURIComponent(String(messageId)),
+      );
 
-      const result = getData(response);
+      const response = await api.post(url, { emoji });
+
+      const result = response.data || response;
       const reactions = Array.isArray(result)
         ? result
         : result?.reactions || [];
@@ -1111,7 +1144,11 @@ const MessagingPage = () => {
           : previous,
       );
     } catch (err) {
-      setError(getError(err));
+      setError(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Something went wrong",
+      );
     }
   };
 
@@ -1119,11 +1156,16 @@ const MessagingPage = () => {
     if (!editText.trim()) return;
 
     try {
-      const response = await api.patch(endpoints.editMessage(messageId), {
+      const url = APIPATHS.updateMessage.replace(
+        ":messageId",
+        encodeURIComponent(String(messageId)),
+      );
+
+      const response = await api.patch(url, {
         content: editText.trim(),
       });
 
-      const updatedMessage = normalizeMessage(getData(response));
+      const updatedMessage = normalizeMessage(response.data || response);
 
       const updater = (message) => ({
         ...message,
@@ -1147,7 +1189,11 @@ const MessagingPage = () => {
       setEditingId(null);
       setEditText("");
     } catch (err) {
-      setError(getError(err));
+      setError(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Something went wrong",
+      );
     }
   };
 
@@ -1155,7 +1201,12 @@ const MessagingPage = () => {
     if (!window.confirm("Delete this message for everyone?")) return;
 
     try {
-      await api.delete(endpoints.deleteMessage(messageId));
+      const url = APIPATHS.deleteMessage.replace(
+        ":messageId",
+        encodeURIComponent(String(messageId)),
+      );
+
+      await api.delete(url);
 
       const deletedAt = new Date().toISOString();
 
@@ -1178,8 +1229,14 @@ const MessagingPage = () => {
           ? updater(previous)
           : previous,
       );
+
+      await loadPinnedMessages(getConversationId(activeConversation));
     } catch (err) {
-      setError(getError(err));
+      setError(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Something went wrong",
+      );
     }
   };
 
@@ -1198,11 +1255,16 @@ const MessagingPage = () => {
     const rootId = message.threadRootId || getMessageId(message);
 
     try {
-      const response = await api.get(
-        `${endpoints.messages(conversationId)}?limit=50&threadRootId=${encodeURIComponent(rootId)}`,
+      const url = APIPATHS.getMessages.replace(
+        ":conversationId",
+        encodeURIComponent(String(conversationId)),
       );
 
-      const data = getData(response);
+      const response = await api.get(
+        `${url}?limit=50&threadRootId=${encodeURIComponent(rootId)}`,
+      );
+
+      const data = response.data || response;
 
       setThreadReplies(
         Array.isArray(data?.messages)
@@ -1210,7 +1272,11 @@ const MessagingPage = () => {
           : [],
       );
     } catch (err) {
-      setError(getError(err));
+      setError(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Something went wrong",
+      );
     } finally {
       setThreadLoading(false);
     }
@@ -1227,13 +1293,18 @@ const MessagingPage = () => {
     const rootId = threadMessage.threadRootId || selectedMessageId;
 
     try {
-      const response = await api.post(endpoints.messages(conversationId), {
+      const url = APIPATHS.sendMessage.replace(
+        ":conversationId",
+        encodeURIComponent(String(conversationId)),
+      );
+
+      const response = await api.post(url, {
         content: threadText.trim(),
         replyTo: selectedMessageId,
         threadRootId: rootId,
       });
 
-      const reply = normalizeMessage(getData(response));
+      const reply = normalizeMessage(response.data || response);
 
       if (reply) {
         setThreadReplies((previous) => upsertMessage(previous, reply));
@@ -1241,18 +1312,24 @@ const MessagingPage = () => {
 
       setThreadText("");
     } catch (err) {
-      setError(getError(err));
+      setError(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Something went wrong",
+      );
     }
   };
 
   const joinChannel = async (conversation) => {
     try {
-      const response = await api.post(
-        endpoints.joinChannel(getConversationId(conversation)),
-        {},
+      const url = APIPATHS.joinChatChannel.replace(
+        ":conversationId",
+        encodeURIComponent(String(getConversationId(conversation))),
       );
 
-      const joined = getData(response);
+      const response = await api.post(url, {});
+
+      const joined = response.data || response;
 
       setConversations((previous) => [
         joined,
@@ -1263,11 +1340,14 @@ const MessagingPage = () => {
 
       selectConversation(joined);
     } catch (err) {
-      setError(getError(err));
+      setError(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Something went wrong",
+      );
     }
   };
 
-  // Open the add-members dialog.
   const openAddMembers = () => {
     if (!isChannel) return;
 
@@ -1286,7 +1366,6 @@ const MessagingPage = () => {
     );
   };
 
-  // Add selected workspace members to the active channel.
   const addChannelMembers = async () => {
     const conversationId = getConversationId(activeConversation);
 
@@ -1298,17 +1377,17 @@ const MessagingPage = () => {
     setError("");
 
     try {
-      const response = await api.post(
-        endpoints.channelMembers(conversationId),
-        {
-          memberIds: selectedMemberIds,
-        },
+      const url = APIPATHS.addConversationMembers.replace(
+        ":conversationId",
+        encodeURIComponent(String(conversationId)),
       );
 
-      const result = getData(response);
+      const response = await api.post(url, {
+        memberIds: selectedMemberIds,
+      });
 
-      // The endpoint may return the updated conversation or
-      // a success response. Update the conversation if provided.
+      const result = response.data || response;
+
       const updatedConversation =
         result?.conversation || (result?.members ? result : null);
 
@@ -1324,7 +1403,6 @@ const MessagingPage = () => {
           ),
         );
       } else {
-        // Refresh conversations when the endpoint only returns success.
         await loadConversations();
       }
 
@@ -1332,13 +1410,16 @@ const MessagingPage = () => {
       setSelectedMemberIds([]);
       setMemberSearch("");
     } catch (err) {
-      setError(getError(err));
+      setError(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Something went wrong",
+      );
     } finally {
       setAddingMembers(false);
     }
   };
 
-  // Avoid offering members who are already in this channel.
   const existingChannelMemberIds = useMemo(() => {
     return new Set(
       (activeConversation?.members || [])
@@ -1360,6 +1441,18 @@ const MessagingPage = () => {
   });
 
   const activeName = getConversationName(activeConversation);
+
+  // Scroll to a pinned message in the message list.
+  const scrollToMessage = (messageId) => {
+    setShowPinnedMessages(false);
+
+    requestAnimationFrame(() => {
+      document.getElementById(`message-${messageId}`)?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    });
+  };
 
   const renderConversationButton = (conversation, showAvatar = false) => {
     const conversationId = getConversationId(conversation);
@@ -1497,7 +1590,6 @@ const MessagingPage = () => {
       <div className="border-t border-gray-200 mx-3" />
 
       <div className="flex-1 overflow-y-auto px-2 py-3 space-y-5">
-        {/* Pinned chats section */}
         {pinnedConversations.length > 0 && (
           <div>
             <div className="flex items-center gap-1.5 px-2 mb-2">
@@ -1716,6 +1808,26 @@ const MessagingPage = () => {
               </button>
             )}
 
+            {/* View pinned messages */}
+            <button
+              onClick={() => setShowPinnedMessages((previous) => !previous)}
+              disabled={!activeConversation}
+              className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg hover:bg-violet-50 text-xs font-semibold disabled:opacity-40 ${
+                showPinnedMessages || pinnedMessages.length
+                  ? "text-violet-700"
+                  : "text-gray-500"
+              }`}
+              title="View pinned messages"
+            >
+              <Pin
+                size={16}
+                className={pinnedMessages.length ? "fill-violet-200" : ""}
+              />
+              <span className="hidden sm:inline">
+                Pinned ({pinnedMessages.length})
+              </span>
+            </button>
+
             <button
               className="p-2 rounded-lg hover:bg-gray-100 text-gray-500"
               title="Call (not implemented)"
@@ -1795,6 +1907,96 @@ const MessagingPage = () => {
           </div>
         ) : (
           <>
+            {/* Pinned messages panel */}
+            {showPinnedMessages && (
+              <div className="border-b border-gray-200 bg-violet-50/50 px-4 md:px-7 py-3 shrink-0">
+                <div className="max-w-5xl mx-auto">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-2">
+                      <Pin size={15} className="text-violet-700" />
+                      <h2 className="text-xs font-bold text-gray-800">
+                        Pinned messages
+                      </h2>
+                      <span className="text-[10px] text-gray-500">
+                        ({pinnedMessages.length})
+                      </span>
+                    </div>
+
+                    <button
+                      onClick={() => setShowPinnedMessages(false)}
+                      className="p-1.5 rounded-md hover:bg-violet-100 text-gray-500"
+                      title="Close pinned messages"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+
+                  {pinnedMessagesLoading ? (
+                    <div className="flex items-center gap-2 py-3 text-xs text-gray-500">
+                      <Loader2 size={14} className="animate-spin" />
+                      Loading pinned messages...
+                    </div>
+                  ) : pinnedMessages.length === 0 ? (
+                    <p className="text-xs text-gray-500 py-2">
+                      No pinned messages in this conversation.
+                    </p>
+                  ) : (
+                    <div className="max-h-52 overflow-y-auto space-y-2">
+                      {pinnedMessages.map((pinnedMessage) => {
+                        const pinnedMessageId = getMessageId(pinnedMessage);
+                        const sender = getMember(pinnedMessage.senderId);
+
+                        return (
+                          <div
+                            key={pinnedMessageId}
+                            className="flex items-center gap-3 bg-white border border-violet-100 rounded-lg px-3 py-2"
+                          >
+                            <div className="h-8 w-8 shrink-0 rounded-lg bg-violet-100 flex items-center justify-center">
+                              <Pin size={14} className="text-violet-700" />
+                            </div>
+
+                            <button
+                              onClick={() => scrollToMessage(pinnedMessageId)}
+                              className="min-w-0 flex-1 text-left"
+                              title="Jump to message"
+                            >
+                              <div className="flex items-center gap-2">
+                                <span className="text-[11px] font-semibold text-gray-800">
+                                  {sender.name}
+                                </span>
+                                <span className="text-[10px] text-gray-400">
+                                  {formatTime(pinnedMessage.createdAt)}
+                                </span>
+                              </div>
+
+                              <p className="text-xs text-gray-600 truncate mt-0.5">
+                                {pinnedMessage.deletedAt
+                                  ? "This message was deleted"
+                                  : pinnedMessage.content}
+                              </p>
+                            </button>
+
+                            <button
+                              onClick={() => togglePinMessage(pinnedMessage)}
+                              disabled={
+                                pinningMessageId === String(pinnedMessageId)
+                              }
+                              className="shrink-0 text-[11px] font-semibold text-gray-500 hover:text-red-600 px-2 py-1 rounded hover:bg-red-50 disabled:opacity-50"
+                              title="Unpin message"
+                            >
+                              {pinningMessageId === String(pinnedMessageId)
+                                ? "..."
+                                : "Unpin"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className="flex-1 overflow-y-auto px-4 md:px-7 py-5">
               <div className="max-w-5xl mx-auto">
                 <div className="flex items-center justify-center mb-7">
@@ -1828,9 +2030,14 @@ const MessagingPage = () => {
                       const mine =
                         String(message.senderId) === String(currentMemberId);
                       const messageId = getMessageId(message);
+                      const messagePinned = isMessagePinned(messageId);
 
                       return (
-                        <div key={messageId} className="group flex gap-3">
+                        <div
+                          key={messageId}
+                          id={`message-${messageId}`}
+                          className="group flex gap-3 scroll-mt-4"
+                        >
                           <Avatar person={sender} size="lg" />
 
                           <div className="flex-1 min-w-0">
@@ -1852,6 +2059,13 @@ const MessagingPage = () => {
                               {message.editedAt && (
                                 <span className="text-[10px] text-gray-400">
                                   (edited)
+                                </span>
+                              )}
+
+                              {messagePinned && (
+                                <span className="inline-flex items-center gap-1 text-[10px] text-violet-700 font-semibold">
+                                  <Pin size={11} className="fill-violet-200" />
+                                  Pinned
                                 </span>
                               )}
                             </div>
@@ -1969,26 +2183,59 @@ const MessagingPage = () => {
                             )}
                           </div>
 
-                          {mine && !message.deletedAt && (
+                          {!message.deletedAt && (
                             <div className="hidden group-hover:flex self-start items-center gap-0.5 border border-gray-200 bg-white rounded-lg shadow-sm p-1">
+                              {/* Pin/unpin is available for every message. */}
                               <button
-                                onClick={() => {
-                                  setEditingId(messageId);
-                                  setEditText(message.content || "");
-                                }}
-                                title="Edit"
-                                className="p-1.5 rounded hover:bg-gray-100 text-gray-500"
+                                onClick={() => togglePinMessage(message)}
+                                disabled={
+                                  pinningMessageId === String(messageId)
+                                }
+                                title={
+                                  messagePinned
+                                    ? "Unpin message"
+                                    : "Pin message"
+                                }
+                                className={`p-1.5 rounded hover:bg-violet-50 disabled:opacity-50 ${
+                                  messagePinned
+                                    ? "text-violet-700"
+                                    : "text-gray-500"
+                                }`}
                               >
-                                <Edit2 size={14} />
+                                {pinningMessageId === String(messageId) ? (
+                                  <Loader2 size={14} className="animate-spin" />
+                                ) : (
+                                  <Pin
+                                    size={14}
+                                    className={
+                                      messagePinned ? "fill-violet-200" : ""
+                                    }
+                                  />
+                                )}
                               </button>
 
-                              <button
-                                onClick={() => deleteMessage(messageId)}
-                                title="Delete"
-                                className="p-1.5 rounded hover:bg-red-50 text-gray-500 hover:text-red-600"
-                              >
-                                <Trash2 size={14} />
-                              </button>
+                              {mine && (
+                                <>
+                                  <button
+                                    onClick={() => {
+                                      setEditingId(messageId);
+                                      setEditText(message.content || "");
+                                    }}
+                                    title="Edit"
+                                    className="p-1.5 rounded hover:bg-gray-100 text-gray-500"
+                                  >
+                                    <Edit2 size={14} />
+                                  </button>
+
+                                  <button
+                                    onClick={() => deleteMessage(messageId)}
+                                    title="Delete"
+                                    className="p-1.5 rounded hover:bg-red-50 text-gray-500 hover:text-red-600"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                </>
+                              )}
                             </div>
                           )}
                         </div>
