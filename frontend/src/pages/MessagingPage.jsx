@@ -31,6 +31,9 @@ import {
   Video,
   Info,
   Loader2,
+  Users,
+  UserPlus,
+  Check,
 } from "lucide-react";
 import { io } from "socket.io-client";
 import { api } from "../services/api";
@@ -47,17 +50,27 @@ const endpoints = {
   messages: (id) => `${CHAT}/conversations/${id}/messages`,
   read: (id) => `${CHAT}/conversations/${id}/read`,
   joinChannel: (id) => `${CHAT}/channels/${id}/join`,
+  channelMembers: (id) => `${CHAT}/conversations/${id}/members`,
   editMessage: (id) => `${CHAT}/messages/${id}`,
   deleteMessage: (id) => `${CHAT}/messages/${id}`,
   reaction: (id) => `${CHAT}/messages/${id}/reactions`,
 };
 
-const getData = (response) =>
-  response?.data?.data ?? response?.data ?? response;
+const getData = (response) => {
+  if (!response) return response;
+
+  // Your api.js returns the parsed fetch response directly.
+  // Backend response format: { success: true, data: ... }
+  if (Object.prototype.hasOwnProperty.call(response, "data")) {
+    return response.data;
+  }
+
+  return response;
+};
 
 const getError = (error) =>
-  error?.response?.data?.message ||
   error?.data?.message ||
+  error?.response?.data?.message ||
   error?.message ||
   "Something went wrong";
 
@@ -82,7 +95,6 @@ const getJwtPayload = () => {
     if (!payload) return {};
 
     const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
-
     const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
 
     return JSON.parse(atob(padded));
@@ -91,17 +103,14 @@ const getJwtPayload = () => {
   }
 };
 
-const getKnownMemberId = (user, jwt) => {
-  return (
-    user?.memberId ||
-    user?.organizationMemberId ||
-    user?.organization_member_id ||
-    jwt?.memberId ||
-    jwt?.organizationMemberId ||
-    jwt?.organization_member_id ||
-    null
-  );
-};
+const getKnownMemberId = (user, jwt) =>
+  user?.memberId ||
+  user?.organizationMemberId ||
+  user?.organization_member_id ||
+  jwt?.memberId ||
+  jwt?.organizationMemberId ||
+  jwt?.organization_member_id ||
+  null;
 
 const getId = (item) => item?._id || item?.id || null;
 
@@ -110,14 +119,28 @@ const getMessageId = (message) => String(message?._id || message?.id || "");
 const getConversationId = (conversation) =>
   String(conversation?._id || conversation?.id || "");
 
+const getConversationMemberId = (member) => {
+  if (!member) return null;
+
+  if (typeof member === "object") {
+    return member.memberId || member._id || member.id || null;
+  }
+
+  return member;
+};
+
 const normalizeMessage = (message) => {
   if (!message) return message;
+
+  const rawSenderId = message.senderId;
 
   return {
     ...message,
     _id: message._id || message.id,
     senderId:
-      message.senderId ||
+      (typeof rawSenderId === "object"
+        ? rawSenderId?.memberId || rawSenderId?._id || rawSenderId?.id
+        : rawSenderId) ||
       message.sender?.memberId ||
       message.sender?._id ||
       message.sender?.id,
@@ -137,9 +160,7 @@ const upsertMessage = (previous, incoming) => {
         item.clientMessageId === message.clientMessageId),
   );
 
-  if (existingIndex === -1) {
-    return [...previous, message];
-  }
+  if (existingIndex === -1) return [...previous, message];
 
   const updated = [...previous];
   updated[existingIndex] = {
@@ -266,6 +287,21 @@ const MessagingPage = () => {
   const [showEmoji, setShowEmoji] = useState(null);
   const [showNewChannel, setShowNewChannel] = useState(false);
 
+  // New feature: pinned conversations.
+  const [pinnedChats, setPinnedChats] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("worksphere:pinnedChats") || "[]");
+    } catch {
+      return [];
+    }
+  });
+
+  // New feature: add members to a channel.
+  const [showAddMembers, setShowAddMembers] = useState(false);
+  const [selectedMemberIds, setSelectedMemberIds] = useState([]);
+  const [memberSearch, setMemberSearch] = useState("");
+  const [addingMembers, setAddingMembers] = useState(false);
+
   const [newChannelName, setNewChannelName] = useState("");
   const [newChannelDescription, setNewChannelDescription] = useState("");
 
@@ -277,6 +313,7 @@ const MessagingPage = () => {
   const typingTimeoutRef = useRef(null);
   const typingConversationRef = useRef(null);
   const threadMessageRef = useRef(null);
+  const messagesRequestRef = useRef(0);
 
   useEffect(() => {
     currentMemberIdRef.current = currentMemberId;
@@ -289,6 +326,11 @@ const MessagingPage = () => {
   useEffect(() => {
     threadMessageRef.current = threadMessage;
   }, [threadMessage]);
+
+  // Persist pinned conversations in this browser.
+  useEffect(() => {
+    localStorage.setItem("worksphere:pinnedChats", JSON.stringify(pinnedChats));
+  }, [pinnedChats]);
 
   const currentUser = useMemo(
     () => ({
@@ -345,11 +387,13 @@ const MessagingPage = () => {
       }
 
       const otherMember = conversation.members?.find(
-        (item) => String(item.memberId) !== String(currentMemberIdRef.current),
+        (item) =>
+          String(getConversationMemberId(item)) !==
+          String(currentMemberIdRef.current),
       );
 
       return otherMember
-        ? getMember(otherMember.memberId).name
+        ? getMember(getConversationMemberId(otherMember)).name
         : "Direct message";
     },
     [getMember],
@@ -383,8 +427,33 @@ const MessagingPage = () => {
   const getConversationUnread = (conversationId) =>
     unreadCounts[String(conversationId)] || 0;
 
-  // Derive the logged-in organization member ID.
-  // The members endpoint excludes the logged-in member.
+  const isPinned = (conversationId) =>
+    pinnedChats.includes(String(conversationId));
+
+  const togglePinnedChat = (conversationId) => {
+    const id = String(conversationId);
+
+    setPinnedChats((previous) =>
+      previous.includes(id)
+        ? previous.filter((item) => item !== id)
+        : [...previous, id],
+    );
+  };
+
+  const sortPinnedFirst = (list) =>
+    [...list].sort((a, b) => {
+      const aPinned = isPinned(getConversationId(a));
+      const bPinned = isPinned(getConversationId(b));
+
+      return Number(bPinned) - Number(aPinned);
+    });
+
+  const pinnedConversations = sortPinnedFirst(
+    conversations.filter((conversation) =>
+      isPinned(getConversationId(conversation)),
+    ),
+  );
+
   const deriveCurrentMemberId = useCallback(
     (conversationList, memberList) => {
       const knownId = getKnownMemberId(storedUser, jwtPayload);
@@ -392,14 +461,17 @@ const MessagingPage = () => {
       if (knownId) return String(knownId);
 
       const otherIds = new Set(
-        memberList.map((member) => String(member.memberId)),
+        memberList
+          .map((member) => member.memberId)
+          .filter(Boolean)
+          .map(String),
       );
 
       const conversationMemberIds = [
         ...new Set(
           conversationList.flatMap((conversation) =>
             (conversation.members || [])
-              .map((member) => member.memberId)
+              .map(getConversationMemberId)
               .filter(Boolean)
               .map(String),
           ),
@@ -433,7 +505,6 @@ const MessagingPage = () => {
     try {
       const response = await api.get(endpoints.unread);
       const data = getData(response);
-
       const counts = {};
 
       (Array.isArray(data) ? data : []).forEach((item) => {
@@ -449,6 +520,8 @@ const MessagingPage = () => {
   const loadMessages = useCallback(async (conversationId) => {
     if (!conversationId) return;
 
+    const requestId = ++messagesRequestRef.current;
+
     setMessagesLoading(true);
     setError("");
 
@@ -457,6 +530,9 @@ const MessagingPage = () => {
         `${endpoints.messages(conversationId)}?limit=50`,
       );
 
+      // Ignore responses from conversations that are no longer selected.
+      if (requestId !== messagesRequestRef.current) return;
+
       const data = getData(response);
       const list = Array.isArray(data?.messages)
         ? data.messages.map(normalizeMessage)
@@ -464,10 +540,14 @@ const MessagingPage = () => {
 
       setMessages(list);
     } catch (err) {
-      setError(getError(err));
-      setMessages([]);
+      if (requestId === messagesRequestRef.current) {
+        setError(getError(err));
+        setMessages([]);
+      }
     } finally {
-      setMessagesLoading(false);
+      if (requestId === messagesRequestRef.current) {
+        setMessagesLoading(false);
+      }
     }
   }, []);
 
@@ -497,8 +577,6 @@ const MessagingPage = () => {
       setError("");
 
       try {
-        // Use the returned list directly. Do not rely on
-        // members state immediately after calling setMembers.
         const [memberList, conversationList] = await Promise.all([
           loadMembers(),
           loadConversations(),
@@ -518,16 +596,18 @@ const MessagingPage = () => {
         }
 
         if (conversationList.length) {
-          setActiveConversation(conversationList[0]);
+          const firstConversation = [...conversationList].sort(
+            (a, b) =>
+              Number(pinnedChats.includes(getConversationId(b))) -
+              Number(pinnedChats.includes(getConversationId(a))),
+          )[0];
+
+          setActiveConversation(firstConversation);
         }
       } catch (err) {
-        if (!cancelled) {
-          setError(getError(err));
-        }
+        if (!cancelled) setError(getError(err));
       } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+        if (!cancelled) setLoading(false);
       }
     };
 
@@ -536,13 +616,13 @@ const MessagingPage = () => {
     return () => {
       cancelled = true;
     };
-  }, [loadMembers, loadConversations, deriveCurrentMemberId]);
+  }, [loadMembers, loadConversations, deriveCurrentMemberId, pinnedChats]);
 
   useEffect(() => {
     loadUnreadCounts();
   }, [loadUnreadCounts]);
 
-  // Socket connection and global listeners.
+  // Socket connection and listeners.
   useEffect(() => {
     const token = getToken();
 
@@ -569,8 +649,6 @@ const MessagingPage = () => {
         }
       });
 
-      // The active conversation might have been selected
-      // before the socket connected or reconnected.
       const activeId = getConversationId(activeConversationRef.current);
 
       if (activeId) {
@@ -632,15 +710,11 @@ const MessagingPage = () => {
         }
 
         markRead(conversationId, getMessageId(message));
-      } else {
-        // Replies should not be counted as separate
-        // conversation-level unread messages.
-        if (!rootId) {
-          setUnreadCounts((previous) => ({
-            ...previous,
-            [conversationId]: (previous[conversationId] || 0) + 1,
-          }));
-        }
+      } else if (!rootId) {
+        setUnreadCounts((previous) => ({
+          ...previous,
+          [conversationId]: (previous[conversationId] || 0) + 1,
+        }));
       }
 
       setConversations((previous) =>
@@ -761,6 +835,11 @@ const MessagingPage = () => {
       loadUnreadCounts();
     });
 
+    // Refresh conversation list when membership changes.
+    socket.on("conversation:member_removed", () => {
+      loadConversations();
+    });
+
     return () => {
       if (typingTimeoutRef.current) {
         clearTimeout(typingTimeoutRef.current);
@@ -773,13 +852,13 @@ const MessagingPage = () => {
         socketRef.current = null;
       }
     };
-  }, [loadUnreadCounts, markRead]);
+  }, [loadUnreadCounts, markRead, loadConversations]);
 
   // Join selected conversation and load messages.
   useEffect(() => {
-    if (!activeConversation?._id) return;
+    const conversationId = getConversationId(activeConversation);
+    if (!conversationId) return;
 
-    const conversationId = String(activeConversation._id);
     activeConversationRef.current = activeConversation;
 
     setMessages([]);
@@ -803,27 +882,27 @@ const MessagingPage = () => {
     loadMessages(conversationId);
 
     return () => {
-      socket?.emit("conversation:leave", {
-        conversationId,
-      });
+      socket?.emit("conversation:leave", { conversationId });
 
       if (typingTimeoutRef.current) {
         clearTimeout(typingTimeoutRef.current);
+        typingTimeoutRef.current = null;
       }
 
       if (socket?.connected) {
         socket.emit("typing:stop", { conversationId });
       }
     };
-  }, [activeConversation?._id, loadMessages]);
+  }, [getConversationId(activeConversation), loadMessages]);
 
   useEffect(() => {
-    if (!activeConversation?._id || !messages.length) return;
+    const conversationId = getConversationId(activeConversation);
+    if (!conversationId || !messages.length) return;
 
     const lastMessage = messages[messages.length - 1];
 
-    markRead(activeConversation._id, lastMessage?._id || lastMessage?.id);
-  }, [activeConversation?._id, messages.length, markRead]);
+    markRead(conversationId, lastMessage?._id || lastMessage?.id);
+  }, [getConversationId(activeConversation), messages.length, markRead]);
 
   useEffect(() => {
     messageEndRef.current?.scrollIntoView({
@@ -910,16 +989,11 @@ const MessagingPage = () => {
 
   const sendMessage = async () => {
     const content = messageText.trim();
-    const conversationId = activeConversation?._id;
+    const conversationId = getConversationId(activeConversation);
 
     if (!content || !conversationId || sending) return;
 
     const socket = socketRef.current;
-
-    if (!socket?.connected) {
-      setError("Chat connection is unavailable. Please try again.");
-      return;
-    }
 
     setSending(true);
     setError("");
@@ -928,10 +1002,35 @@ const MessagingPage = () => {
       globalThis.crypto?.randomUUID?.() ||
       `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
+    // Use Socket.IO when connected; otherwise fall back to REST.
+    if (!socket?.connected) {
+      try {
+        const response = await api.post(endpoints.messages(conversationId), {
+          content,
+          clientMessageId,
+        });
+
+        const savedMessage = normalizeMessage(getData(response));
+
+        if (savedMessage) {
+          setMessages((previous) => upsertMessage(previous, savedMessage));
+        }
+
+        setMessageText("");
+        inputRef.current?.focus();
+      } catch (err) {
+        setError(getError(err));
+      } finally {
+        setSending(false);
+      }
+
+      return;
+    }
+
     socket.emit(
       "message:send",
       {
-        conversationId: String(conversationId),
+        conversationId,
         content,
         clientMessageId,
       },
@@ -964,27 +1063,20 @@ const MessagingPage = () => {
     setMessageText(value);
 
     const socket = socketRef.current;
-    const conversationId = activeConversation?._id;
+    const conversationId = getConversationId(activeConversation);
 
     if (!socket?.connected || !conversationId) return;
 
-    if (typingConversationRef.current !== String(conversationId)) {
-      typingConversationRef.current = String(conversationId);
-    }
+    typingConversationRef.current = conversationId;
 
-    socket.emit("typing:start", {
-      conversationId: String(conversationId),
-    });
+    socket.emit("typing:start", { conversationId });
 
     if (typingTimeoutRef.current) {
       clearTimeout(typingTimeoutRef.current);
     }
 
     typingTimeoutRef.current = setTimeout(() => {
-      socket.emit("typing:stop", {
-        conversationId: String(conversationId),
-      });
-
+      socket.emit("typing:stop", { conversationId });
       typingTimeoutRef.current = null;
     }, 1200);
   };
@@ -995,11 +1087,14 @@ const MessagingPage = () => {
 
       const response = await api.post(endpoints.reaction(messageId), { emoji });
 
-      const reactions = getData(response);
+      const result = getData(response);
+      const reactions = Array.isArray(result)
+        ? result
+        : result?.reactions || [];
 
       const updater = (message) => ({
         ...message,
-        reactions: Array.isArray(reactions) ? reactions : [],
+        reactions,
       });
 
       setMessages((previous) =>
@@ -1057,9 +1152,7 @@ const MessagingPage = () => {
   };
 
   const deleteMessage = async (messageId) => {
-    if (!window.confirm("Delete this message for everyone?")) {
-      return;
-    }
+    if (!window.confirm("Delete this message for everyone?")) return;
 
     try {
       await api.delete(endpoints.deleteMessage(messageId));
@@ -1091,11 +1184,12 @@ const MessagingPage = () => {
   };
 
   const openThread = async (message) => {
-    if (!message || !activeConversation?._id) return;
+    const conversationId = getConversationId(activeConversation);
+
+    if (!message || !conversationId) return;
 
     setThreadMessage(message);
     threadMessageRef.current = message;
-
     setThreadReplies([]);
     setShowThread(true);
     setThreadLoading(true);
@@ -1105,7 +1199,7 @@ const MessagingPage = () => {
 
     try {
       const response = await api.get(
-        `${endpoints.messages(activeConversation._id)}?limit=50&threadRootId=${encodeURIComponent(rootId)}`,
+        `${endpoints.messages(conversationId)}?limit=50&threadRootId=${encodeURIComponent(rootId)}`,
       );
 
       const data = getData(response);
@@ -1123,7 +1217,9 @@ const MessagingPage = () => {
   };
 
   const sendThreadReply = async () => {
-    if (!threadText.trim() || !threadMessage || !activeConversation?._id) {
+    const conversationId = getConversationId(activeConversation);
+
+    if (!threadText.trim() || !threadMessage || !conversationId) {
       return;
     }
 
@@ -1131,14 +1227,11 @@ const MessagingPage = () => {
     const rootId = threadMessage.threadRootId || selectedMessageId;
 
     try {
-      const response = await api.post(
-        endpoints.messages(activeConversation._id),
-        {
-          content: threadText.trim(),
-          replyTo: selectedMessageId,
-          threadRootId: rootId,
-        },
-      );
+      const response = await api.post(endpoints.messages(conversationId), {
+        content: threadText.trim(),
+        replyTo: selectedMessageId,
+        threadRootId: rootId,
+      });
 
       const reply = normalizeMessage(getData(response));
 
@@ -1155,7 +1248,7 @@ const MessagingPage = () => {
   const joinChannel = async (conversation) => {
     try {
       const response = await api.post(
-        endpoints.joinChannel(conversation._id),
+        endpoints.joinChannel(getConversationId(conversation)),
         {},
       );
 
@@ -1174,6 +1267,167 @@ const MessagingPage = () => {
     }
   };
 
+  // Open the add-members dialog.
+  const openAddMembers = () => {
+    if (!isChannel) return;
+
+    setSelectedMemberIds([]);
+    setMemberSearch("");
+    setShowAddMembers(true);
+  };
+
+  const toggleSelectedMember = (memberId) => {
+    const id = String(memberId);
+
+    setSelectedMemberIds((previous) =>
+      previous.includes(id)
+        ? previous.filter((item) => item !== id)
+        : [...previous, id],
+    );
+  };
+
+  // Add selected workspace members to the active channel.
+  const addChannelMembers = async () => {
+    const conversationId = getConversationId(activeConversation);
+
+    if (!conversationId || !selectedMemberIds.length || addingMembers) {
+      return;
+    }
+
+    setAddingMembers(true);
+    setError("");
+
+    try {
+      const response = await api.post(
+        endpoints.channelMembers(conversationId),
+        {
+          memberIds: selectedMemberIds,
+        },
+      );
+
+      const result = getData(response);
+
+      // The endpoint may return the updated conversation or
+      // a success response. Update the conversation if provided.
+      const updatedConversation =
+        result?.conversation || (result?.members ? result : null);
+
+      if (updatedConversation) {
+        setActiveConversation(updatedConversation);
+        activeConversationRef.current = updatedConversation;
+
+        setConversations((previous) =>
+          previous.map((item) =>
+            getConversationId(item) === conversationId
+              ? updatedConversation
+              : item,
+          ),
+        );
+      } else {
+        // Refresh conversations when the endpoint only returns success.
+        await loadConversations();
+      }
+
+      setShowAddMembers(false);
+      setSelectedMemberIds([]);
+      setMemberSearch("");
+    } catch (err) {
+      setError(getError(err));
+    } finally {
+      setAddingMembers(false);
+    }
+  };
+
+  // Avoid offering members who are already in this channel.
+  const existingChannelMemberIds = useMemo(() => {
+    return new Set(
+      (activeConversation?.members || [])
+        .map(getConversationMemberId)
+        .filter(Boolean)
+        .map(String),
+    );
+  }, [activeConversation]);
+
+  const availableChannelMembers = members.filter((member) => {
+    const id = String(member.memberId);
+
+    if (existingChannelMemberIds.has(id)) return false;
+
+    return (
+      member.name?.toLowerCase().includes(memberSearch.toLowerCase()) ||
+      member.email?.toLowerCase().includes(memberSearch.toLowerCase())
+    );
+  });
+
+  const activeName = getConversationName(activeConversation);
+
+  const renderConversationButton = (conversation, showAvatar = false) => {
+    const conversationId = getConversationId(conversation);
+    const active = getConversationId(activeConversation) === conversationId;
+    const pinned = isPinned(conversationId);
+    const name = getConversationName(conversation);
+
+    const otherMember = conversation.members?.find(
+      (item) =>
+        String(getConversationMemberId(item)) !== String(currentMemberId),
+    );
+
+    const person = otherMember
+      ? getMember(getConversationMemberId(otherMember))
+      : { name };
+
+    return (
+      <div
+        key={conversationId}
+        className={`group flex items-center gap-1 rounded-md ${
+          active
+            ? "bg-violet-100 text-violet-800"
+            : "hover:bg-gray-200/70 text-gray-600"
+        }`}
+      >
+        <button
+          onClick={() => selectConversation(conversation)}
+          className="min-w-0 flex-1 flex items-center gap-2.5 px-3 py-2"
+        >
+          {showAvatar ? (
+            <Avatar
+              person={{
+                ...person,
+                online: onlineMembers.includes(
+                  String(getConversationMemberId(otherMember)),
+                ),
+              }}
+              size="sm"
+              showStatus
+            />
+          ) : (
+            <Hash size={16} className="shrink-0 opacity-70" />
+          )}
+
+          <span className="text-[12px] truncate flex-1 text-left">{name}</span>
+
+          {getConversationUnread(conversationId) > 0 && (
+            <span className="bg-violet-600 text-white rounded-full text-[10px] px-1.5 py-0.5">
+              {getConversationUnread(conversationId)}
+            </span>
+          )}
+        </button>
+
+        <button
+          onClick={() => togglePinnedChat(conversationId)}
+          title={pinned ? "Unpin chat" : "Pin chat"}
+          className={`shrink-0 p-1.5 mr-1 rounded hover:bg-white ${
+            pinned
+              ? "text-violet-700"
+              : "text-gray-400 opacity-0 group-hover:opacity-100"
+          }`}
+        >
+          <Pin size={14} className={pinned ? "fill-violet-200" : ""} />
+        </button>
+      </div>
+    );
+  };
+
   const workspaceSidebar = (
     <div className="flex flex-col h-full bg-[#f8f8fb] border-r border-gray-200">
       <div className="h-[65px] px-4 flex items-center justify-between border-b border-gray-200 shrink-0">
@@ -1181,6 +1435,7 @@ const MessagingPage = () => {
           <div className="h-9 w-9 rounded-xl bg-violet-700 flex items-center justify-center text-white font-bold text-lg">
             W
           </div>
+
           <div className="min-w-0">
             <p className="font-bold text-[14px] text-gray-900 truncate">
               WorkSphere
@@ -1188,6 +1443,7 @@ const MessagingPage = () => {
             <p className="text-[11px] text-gray-500">Workspace</p>
           </div>
         </div>
+
         <button className="p-1.5 rounded-md hover:bg-gray-200">
           <ChevronDown size={17} className="text-gray-500" />
         </button>
@@ -1196,6 +1452,7 @@ const MessagingPage = () => {
       <div className="px-3 pt-4 pb-3">
         <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-lg px-3 h-9 focus-within:border-violet-400 focus-within:ring-2 focus-within:ring-violet-100">
           <Search size={15} className="text-gray-400" />
+
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -1240,6 +1497,27 @@ const MessagingPage = () => {
       <div className="border-t border-gray-200 mx-3" />
 
       <div className="flex-1 overflow-y-auto px-2 py-3 space-y-5">
+        {/* Pinned chats section */}
+        {pinnedConversations.length > 0 && (
+          <div>
+            <div className="flex items-center gap-1.5 px-2 mb-2">
+              <Pin size={13} className="text-violet-600" />
+              <span className="text-xs font-semibold text-gray-600">
+                Pinned
+              </span>
+            </div>
+
+            <div className="space-y-0.5">
+              {pinnedConversations.map((conversation) =>
+                renderConversationButton(
+                  conversation,
+                  conversation.type !== "CHANNEL",
+                ),
+              )}
+            </div>
+          </div>
+        )}
+
         <div>
           <div className="flex items-center justify-between px-2 mb-2">
             <button
@@ -1264,29 +1542,11 @@ const MessagingPage = () => {
 
           {showChannels && (
             <div className="space-y-0.5">
-              {filteredChannels.map((conversation) => (
-                <button
-                  key={conversation._id}
-                  onClick={() => selectConversation(conversation)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-[13px] ${
-                    String(activeConversation?._id) === String(conversation._id)
-                      ? "bg-violet-100 text-violet-800 font-semibold"
-                      : "text-gray-600 hover:bg-gray-200/70"
-                  }`}
-                >
-                  <Hash size={16} className="shrink-0 opacity-70" />
-
-                  <span className="truncate flex-1 text-left">
-                    {getConversationName(conversation)}
-                  </span>
-
-                  {getConversationUnread(conversation._id) > 0 && (
-                    <span className="bg-violet-600 text-white rounded-full text-[10px] px-1.5 py-0.5">
-                      {getConversationUnread(conversation._id)}
-                    </span>
-                  )}
-                </button>
-              ))}
+              {sortPinnedFirst(
+                filteredChannels.filter(
+                  (item) => !isPinned(getConversationId(item)),
+                ),
+              ).map((conversation) => renderConversationButton(conversation))}
 
               {!filteredChannels.length && (
                 <p className="px-3 py-2 text-xs text-gray-400">
@@ -1314,51 +1574,13 @@ const MessagingPage = () => {
 
           {showPeople && (
             <div className="space-y-0.5">
-              {directMessages.map((conversation) => {
-                const name = getConversationName(conversation);
-
-                const otherMember = conversation.members?.find(
-                  (item) => String(item.memberId) !== String(currentMemberId),
-                );
-
-                const person = otherMember
-                  ? getMember(otherMember.memberId)
-                  : { name };
-
-                return (
-                  <button
-                    key={conversation._id}
-                    onClick={() => selectConversation(conversation)}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md ${
-                      String(activeConversation?._id) ===
-                      String(conversation._id)
-                        ? "bg-violet-100 text-violet-800"
-                        : "hover:bg-gray-200/70 text-gray-600"
-                    }`}
-                  >
-                    <Avatar
-                      person={{
-                        ...person,
-                        online: onlineMembers.includes(
-                          String(otherMember?.memberId),
-                        ),
-                      }}
-                      size="sm"
-                      showStatus
-                    />
-
-                    <span className="text-[12px] truncate flex-1 text-left">
-                      {name}
-                    </span>
-
-                    {getConversationUnread(conversation._id) > 0 && (
-                      <span className="bg-violet-600 text-white rounded-full text-[10px] px-1.5 py-0.5">
-                        {getConversationUnread(conversation._id)}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+              {sortPinnedFirst(
+                directMessages.filter(
+                  (item) => !isPinned(getConversationId(item)),
+                ),
+              ).map((conversation) =>
+                renderConversationButton(conversation, true),
+              )}
 
               <p className="px-2 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400">
                 Start a conversation
@@ -1408,8 +1630,6 @@ const MessagingPage = () => {
     </div>
   );
 
-  const activeName = getConversationName(activeConversation);
-
   return (
     <div className="h-screen min-h-[600px] w-full bg-white flex overflow-hidden text-gray-900">
       {showMobileSidebar && (
@@ -1449,8 +1669,11 @@ const MessagingPage = () => {
                   color: colorFor(activeName),
                   online: activeConversation?.members?.some(
                     (item) =>
-                      onlineMembers.includes(String(item.memberId)) &&
-                      String(item.memberId) !== String(currentMemberId),
+                      onlineMembers.includes(
+                        String(getConversationMemberId(item)),
+                      ) &&
+                      String(getConversationMemberId(item)) !==
+                        String(currentMemberId),
                   ),
                 }}
                 size="md"
@@ -1482,6 +1705,17 @@ const MessagingPage = () => {
           </div>
 
           <div className="flex items-center gap-1.5">
+            {activeConversation?.type === "CHANNEL" && (
+              <button
+                onClick={openAddMembers}
+                className="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-violet-50 text-violet-700 text-xs font-semibold"
+                title="Add members to channel"
+              >
+                <UserPlus size={16} />
+                <span className="hidden sm:inline">Add members</span>
+              </button>
+            )}
+
             <button
               className="p-2 rounded-lg hover:bg-gray-100 text-gray-500"
               title="Call (not implemented)"
@@ -1497,10 +1731,33 @@ const MessagingPage = () => {
             </button>
 
             <button
-              className="p-2 rounded-lg hover:bg-gray-100 text-gray-500"
-              title="Pinned messages (not implemented)"
+              onClick={() =>
+                activeConversation &&
+                togglePinnedChat(getConversationId(activeConversation))
+              }
+              className={`p-2 rounded-lg hover:bg-gray-100 ${
+                activeConversation &&
+                isPinned(getConversationId(activeConversation))
+                  ? "text-violet-700"
+                  : "text-gray-500"
+              }`}
+              title={
+                activeConversation &&
+                isPinned(getConversationId(activeConversation))
+                  ? "Unpin chat"
+                  : "Pin chat"
+              }
+              disabled={!activeConversation}
             >
-              <Pin size={17} />
+              <Pin
+                size={17}
+                className={
+                  activeConversation &&
+                  isPinned(getConversationId(activeConversation))
+                    ? "fill-violet-200"
+                    : ""
+                }
+              />
             </button>
 
             <button
@@ -1568,10 +1825,8 @@ const MessagingPage = () => {
                   <div className="space-y-6">
                     {messages.map((message) => {
                       const sender = getMember(message.senderId);
-
                       const mine =
                         String(message.senderId) === String(currentMemberId);
-
                       const messageId = getMessageId(message);
 
                       return (
@@ -1666,7 +1921,6 @@ const MessagingPage = () => {
                                     className="flex items-center gap-1.5 px-2 py-1 rounded-full border border-gray-200 bg-white hover:bg-violet-50 text-xs"
                                   >
                                     <span>{reaction.emoji}</span>
-
                                     <span className="text-gray-600">
                                       {reaction.memberIds?.length || 0}
                                     </span>
@@ -1836,6 +2090,7 @@ const MessagingPage = () => {
         )}
       </main>
 
+      {/* Thread panel */}
       {showThread && threadMessage && (
         <aside className="fixed inset-0 z-50 bg-white lg:static lg:z-auto lg:w-[360px] lg:shrink-0 border-l border-gray-200 flex flex-col">
           <div className="h-[65px] px-4 border-b border-gray-200 flex items-center justify-between shrink-0">
@@ -1954,6 +2209,7 @@ const MessagingPage = () => {
         </aside>
       )}
 
+      {/* Create channel dialog */}
       {showNewChannel && (
         <div className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center p-4">
           <form
@@ -2014,6 +2270,142 @@ const MessagingPage = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Add members to channel dialog */}
+      {showAddMembers && (
+        <div className="fixed inset-0 z-[70] bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200">
+              <div>
+                <h2 className="font-bold text-base">Add members</h2>
+                <p className="text-xs text-gray-500 mt-1">
+                  Add people to #{activeName}
+                </p>
+              </div>
+
+              <button
+                onClick={() => setShowAddMembers(false)}
+                className="p-2 hover:bg-gray-100 rounded-lg"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-4">
+              <div className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 h-10 focus-within:border-violet-400">
+                <Search size={15} className="text-gray-400" />
+
+                <input
+                  value={memberSearch}
+                  onChange={(event) => setMemberSearch(event.target.value)}
+                  placeholder="Search workspace members"
+                  className="outline-none text-sm w-full"
+                  autoFocus
+                />
+              </div>
+
+              <div className="flex items-center justify-between mt-4 mb-2">
+                <span className="text-xs font-semibold text-gray-600">
+                  Available members
+                </span>
+
+                <span className="text-[11px] text-violet-700">
+                  {selectedMemberIds.length} selected
+                </span>
+              </div>
+
+              <div className="max-h-[300px] overflow-y-auto space-y-1">
+                {availableChannelMembers.map((member) => {
+                  const selected = selectedMemberIds.includes(
+                    String(member.memberId),
+                  );
+
+                  return (
+                    <button
+                      type="button"
+                      key={member.memberId}
+                      onClick={() => toggleSelectedMember(member.memberId)}
+                      className={`w-full flex items-center gap-3 p-2.5 rounded-lg text-left ${
+                        selected
+                          ? "bg-violet-50 border border-violet-200"
+                          : "hover:bg-gray-50 border border-transparent"
+                      }`}
+                    >
+                      <Avatar
+                        person={{
+                          ...member,
+                          color: colorFor(member.name),
+                          avatar: initials(member.name),
+                        }}
+                        size="md"
+                      />
+
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-gray-800 truncate">
+                          {member.name}
+                        </p>
+
+                        <p className="text-[10px] text-gray-500 truncate">
+                          {member.email || member.role || ""}
+                        </p>
+                      </div>
+
+                      <span
+                        className={`h-5 w-5 rounded-md border flex items-center justify-center ${
+                          selected
+                            ? "bg-violet-600 border-violet-600 text-white"
+                            : "border-gray-300 text-transparent"
+                        }`}
+                      >
+                        <Check size={13} />
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {!availableChannelMembers.length && (
+                  <div className="py-10 text-center">
+                    <Users size={25} className="mx-auto text-gray-300 mb-2" />
+
+                    <p className="text-xs text-gray-500">
+                      {memberSearch
+                        ? "No matching members found"
+                        : "All workspace members are already in this channel"}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between px-5 py-4 border-t border-gray-200 bg-gray-50">
+              <button
+                onClick={() => setShowAddMembers(false)}
+                className="px-4 py-2 rounded-lg border border-gray-300 text-sm text-gray-600 hover:bg-white"
+              >
+                Cancel
+              </button>
+
+              <button
+                onClick={addChannelMembers}
+                disabled={!selectedMemberIds.length || addingMembers}
+                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {addingMembers ? (
+                  <>
+                    <Loader2 size={15} className="animate-spin" />
+                    Adding...
+                  </>
+                ) : (
+                  <>
+                    <UserPlus size={15} />
+                    Add {selectedMemberIds.length || ""} members
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
