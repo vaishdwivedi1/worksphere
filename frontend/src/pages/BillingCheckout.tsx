@@ -21,40 +21,47 @@ const API_BASE_URL = (
 
 const PAYMENT_BASE_URL = `${API_BASE_URL}/worksphere/api/v1/payments`;
 
-const loadRazorpayScript = (): Promise<boolean> => {
-  return new Promise((resolve) => {
-    if (window.Razorpay) {
-      resolve(true);
-      return;
-    }
+let razorpayScriptPromise: Promise<boolean> | null = null;
 
+const loadRazorpayScript = (): Promise<boolean> => {
+  if (window.Razorpay) return Promise.resolve(true);
+
+  if (razorpayScriptPromise) return razorpayScriptPromise;
+
+  razorpayScriptPromise = new Promise((resolve) => {
     const existingScript = document.querySelector(
       'script[src="https://checkout.razorpay.com/v1/checkout.js"]',
     ) as HTMLScriptElement | null;
 
-    if (existingScript) {
-      existingScript.addEventListener(
-        "load",
-        () => resolve(!!window.Razorpay),
-        { once: true },
-      );
+    const script = existingScript || document.createElement("script");
 
-      existingScript.addEventListener("error", () => resolve(false), {
-        once: true,
-      });
+    const cleanup = () => {
+      script.removeEventListener("load", onLoad);
+      script.removeEventListener("error", onError);
+      razorpayScriptPromise = null;
+    };
 
-      return;
+    const onLoad = () => {
+      cleanup();
+      resolve(Boolean(window.Razorpay));
+    };
+
+    const onError = () => {
+      cleanup();
+      resolve(false);
+    };
+
+    script.addEventListener("load", onLoad, { once: true });
+    script.addEventListener("error", onError, { once: true });
+
+    if (!existingScript) {
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.async = true;
+      document.body.appendChild(script);
     }
-
-    const script = document.createElement("script");
-    script.src = "https://checkout.razorpay.com/v1/checkout.js";
-    script.async = true;
-
-    script.onload = () => resolve(!!window.Razorpay);
-    script.onerror = () => resolve(false);
-
-    document.body.appendChild(script);
   });
+
+  return razorpayScriptPromise;
 };
 
 const BillingCheckout = () => {
@@ -80,7 +87,11 @@ const BillingCheckout = () => {
       setSubscription(response.data?.subscription || null);
       setCurrentPlan(response.data?.currentPlan || "FREE");
     } catch (e: any) {
-      setError(e.message || "Unable to load subscription status");
+      setError(
+        e.response?.data?.message ||
+          e.message ||
+          "Unable to load subscription status.",
+      );
     }
   };
 
@@ -88,12 +99,29 @@ const BillingCheckout = () => {
     refreshStatus();
   }, []);
 
-  // Verify Razorpay payment on backend
+  // --------------------------------------------------
+  // VERIFY RAZORPAY PAYMENT
+  // --------------------------------------------------
+
   const verifyRazorpayPayment = async (paymentResponse: any) => {
-    console.log("[RAZORPAY FRONTEND] Checkout handler response:", {
-      paymentResponse,
-    });
     try {
+      setLoading(true);
+      setError("");
+
+      const paymentId = paymentResponse?.razorpay_payment_id;
+      const subscriptionId = paymentResponse?.razorpay_subscription_id;
+      const signature = paymentResponse?.razorpay_signature;
+
+      if (!paymentId || !subscriptionId || !signature) {
+        throw new Error(
+          "Razorpay returned incomplete payment verification details.",
+        );
+      }
+
+      if (!/^[a-fA-F0-9]{64}$/.test(signature)) {
+        throw new Error("Invalid payment signature received from Razorpay.");
+      }
+
       const token = localStorage.getItem("authToken");
 
       if (!token) {
@@ -107,9 +135,9 @@ const BillingCheckout = () => {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          razorpay_payment_id: paymentResponse.razorpay_payment_id,
-          razorpay_subscription_id: paymentResponse.razorpay_subscription_id,
-          razorpay_signature: paymentResponse.razorpay_signature,
+          razorpay_payment_id: paymentId,
+          razorpay_subscription_id: subscriptionId,
+          razorpay_signature: signature,
         }),
       });
 
@@ -120,7 +148,6 @@ const BillingCheckout = () => {
       }
 
       if (result.data.activated) {
-        // Update locally stored user plan
         const userData = localStorage.getItem("user");
 
         if (userData) {
@@ -130,7 +157,7 @@ const BillingCheckout = () => {
 
             localStorage.setItem("user", JSON.stringify(parsedUser));
           } catch (e) {
-            console.error("Unable to update local user plan:", e);
+            console.error("Unable to update local user:", e);
           }
         }
 
@@ -142,23 +169,30 @@ const BillingCheckout = () => {
           replace: true,
         });
       } else {
+        await refreshStatus();
+
         navigate("/billing?payment=pending", {
           replace: true,
         });
       }
     } catch (e: any) {
-      console.error("Razorpay verification error:", e);
+      console.error("Razorpay verification failed:", e);
 
       setError(
         e.message ||
-          "Payment received, but verification is pending. Please refresh your subscription status.",
+          "Payment verification is pending. Please refresh your subscription status.",
       );
 
       await refreshStatus();
+    } finally {
+      setLoading(false);
     }
   };
 
-  // Open Razorpay popup
+  // --------------------------------------------------
+  // OPEN RAZORPAY CHECKOUT
+  // --------------------------------------------------
+
   const openRazorpayCheckout = async (data: {
     subscriptionId: string;
     keyId: string;
@@ -176,6 +210,17 @@ const BillingCheckout = () => {
       description: `WorkSphere ${plan} Subscription`,
 
       handler: async (response: any) => {
+        console.log("[RAZORPAY CHECKOUT DIAGNOSTICS]", {
+          checkoutKeyId: data.keyId,
+          checkoutSubscriptionId: data.subscriptionId,
+          callbackPaymentId: response.razorpay_payment_id,
+          callbackSubscriptionId: response.razorpay_subscription_id,
+          callbackHasSignature: Boolean(response.razorpay_signature),
+          callbackSignatureLength: response.razorpay_signature?.length,
+          subscriptionMatches:
+            data.subscriptionId === response.razorpay_subscription_id,
+        });
+
         await verifyRazorpayPayment(response);
       },
 
@@ -193,7 +238,10 @@ const BillingCheckout = () => {
     const razorpay = new window.Razorpay(options);
 
     razorpay.on("payment.failed", (response: any) => {
-      console.error("Razorpay payment failed:", response);
+      console.error("Razorpay payment failed:", {
+        code: response.error?.code,
+        description: response.error?.description,
+      });
 
       setError(
         response.error?.description || "Payment failed. Please try again.",
@@ -205,7 +253,10 @@ const BillingCheckout = () => {
     razorpay.open();
   };
 
-  // Create checkout
+  // --------------------------------------------------
+  // CREATE CHECKOUT
+  // --------------------------------------------------
+
   const startCheckout = async () => {
     if (loading) return;
 
@@ -218,10 +269,8 @@ const BillingCheckout = () => {
         plan,
       });
 
-      // Your backend response is wrapped inside data
       const result = response.data?.data || response.data;
 
-      // Razorpay Standard Checkout
       if (provider === "razorpay") {
         const subscriptionId = result?.subscriptionId;
         const keyId = result?.keyId;
@@ -235,11 +284,9 @@ const BillingCheckout = () => {
           keyId,
         });
 
-        setLoading(false);
         return;
       }
 
-      // Stripe Checkout
       const checkoutUrl = result?.checkoutUrl;
 
       if (!checkoutUrl) {
@@ -250,11 +297,19 @@ const BillingCheckout = () => {
     } catch (e: any) {
       console.error("Checkout error:", e);
 
-      setError(e.message || "Unable to start payment checkout.");
+      setError(
+        e.response?.data?.message ||
+          e.message ||
+          "Unable to start payment checkout.",
+      );
 
       setLoading(false);
     }
   };
+
+  // --------------------------------------------------
+  // UI
+  // --------------------------------------------------
 
   const amount =
     provider === "stripe"
@@ -349,6 +404,7 @@ const BillingCheckout = () => {
           <div className="grid gap-3 sm:grid-cols-2">
             <button
               type="button"
+              disabled={loading}
               onClick={() => setProvider("razorpay")}
               className={`rounded-xl border p-4 text-left ${
                 provider === "razorpay"
@@ -364,6 +420,7 @@ const BillingCheckout = () => {
 
             <button
               type="button"
+              disabled={loading}
               onClick={() => setProvider("stripe")}
               className={`rounded-xl border p-4 text-left ${
                 provider === "stripe"
@@ -396,7 +453,7 @@ const BillingCheckout = () => {
             )}
 
             {loading
-              ? "Opening checkout..."
+              ? "Processing..."
               : `Continue with ${
                   provider === "stripe" ? "Stripe" : "Razorpay"
                 }`}

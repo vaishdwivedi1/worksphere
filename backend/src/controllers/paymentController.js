@@ -14,7 +14,7 @@ const PLANS = {
 };
 
 const log = (label, data = {}) => {
-  console.log(`[PAYMENT DEBUG] ${label}`, data);
+  console.log(`[PAYMENT] ${label}`, data);
 };
 
 const json = async (response) => {
@@ -32,6 +32,77 @@ const json = async (response) => {
   return body;
 };
 
+const getRazorpayCredentials = () => {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+
+  if (!keyId || !keySecret) {
+    throw new Error("Razorpay credentials are missing");
+  }
+
+  return {
+    keyId,
+    keySecret,
+    auth: Buffer.from(`${keyId}:${keySecret}`).toString("base64"),
+    mode: keyId.startsWith("rzp_test_")
+      ? "TEST"
+      : keyId.startsWith("rzp_live_")
+        ? "LIVE"
+        : "UNKNOWN",
+  };
+};
+
+/**
+ * Startup self-check: confirms the secret is loaded and looks sane.
+ * Call this once when the server boots.
+ */
+export const logRazorpayConfig = () => {
+  try {
+    const { keyId, keySecret, mode } = getRazorpayCredentials();
+    log("RAZORPAY CONFIG", {
+      mode,
+      keyIdPrefix: keyId.slice(0, 12) + "...",
+      keyIdLength: keyId.length,
+      keySecretLength: keySecret.length,
+      keySecretPrefix: keySecret.slice(0, 4) + "...",
+    });
+  } catch (e) {
+    console.error("[PAYMENT] RAZORPAY CONFIG ERROR:", e.message);
+  }
+};
+
+/**
+ * Verify an HMAC SHA256 signature.
+ * Accepts a string or Buffer payload.
+ */
+const verifyHmac = (payload, secret, receivedSignature) => {
+  if (!secret || !/^[a-fA-F0-9]{64}$/.test(String(receivedSignature || ""))) {
+    return false;
+  }
+
+  const generated = crypto
+    .createHmac("sha256", secret)
+    .update(payload)
+    .digest();
+
+  const received = Buffer.from(receivedSignature, "hex");
+
+  return (
+    generated.length === received.length &&
+    crypto.timingSafeEqual(generated, received)
+  );
+};
+
+const getRawBody = (req) => {
+  if (Buffer.isBuffer(req.body)) {
+    return req.body;
+  }
+
+  throw new Error(
+    "Webhook route must receive the raw request body. Configure express.raw() before express.json().",
+  );
+};
+
 // ======================================================
 // CREATE CHECKOUT
 // ======================================================
@@ -40,15 +111,8 @@ export const createCheckout = async (req, res) => {
   const fn = "createCheckout";
 
   try {
-    const plan = String(req.body.plan || "").toUpperCase();
-    const provider = String(req.body.provider || "").toLowerCase();
-
-    log("CREATE CHECKOUT STARTED", {
-      plan,
-      provider,
-      organizationId: req.organizationId,
-      userId: req.userId,
-    });
+    const plan = String(req.body?.plan || "").toUpperCase();
+    const provider = String(req.body?.provider || "").toLowerCase();
 
     if (!PLANS[plan]) {
       return handleError(res, 400, "Choose a valid paid plan", null, fn);
@@ -57,6 +121,17 @@ export const createCheckout = async (req, res) => {
     if (!["stripe", "razorpay"].includes(provider)) {
       return handleError(res, 400, "Choose Stripe or Razorpay", null, fn);
     }
+
+    if (!req.organizationId || !req.userId) {
+      return handleError(res, 401, "Unauthorized", null, fn);
+    }
+
+    log("CREATE CHECKOUT STARTED", {
+      plan,
+      provider,
+      organizationId: req.organizationId,
+      userId: req.userId,
+    });
 
     const orgResult = await pool.query(
       `SELECT o.id, o.company_name, o.owner_email
@@ -99,14 +174,12 @@ export const createCheckout = async (req, res) => {
       process.env.FRONTEND_URL || "http://localhost:5173"
     ).replace(/\/$/, "");
 
-    let providerSession;
-
     // ---------------- STRIPE ----------------
 
     if (provider === "stripe") {
       const stripeSecret = process.env.STRIPE_SECRET_KEY?.trim();
 
-      if (!stripeSecret) {
+      if (!stripeSecret || stripeSecret.includes("replace_me")) {
         return handleError(
           res,
           503,
@@ -121,7 +194,7 @@ export const createCheckout = async (req, res) => {
         success_url: `${frontendUrl}/billing?payment=success&session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${frontendUrl}/billing?payment=cancelled`,
         customer_email: org.owner_email,
-        client_reference_id: org.id,
+        client_reference_id: String(org.id),
         "line_items[0][quantity]": "1",
         "line_items[0][price_data][currency]": price.currency,
         "line_items[0][price_data][unit_amount]": String(price.amount),
@@ -130,13 +203,13 @@ export const createCheckout = async (req, res) => {
         ...(trialAvailable
           ? { "subscription_data[trial_period_days]": "14" }
           : {}),
-        "subscription_data[metadata][organizationId]": org.id,
+        "subscription_data[metadata][organizationId]": String(org.id),
         "subscription_data[metadata][plan]": plan,
-        "metadata[organizationId]": org.id,
+        "metadata[organizationId]": String(org.id),
         "metadata[plan]": plan,
       });
 
-      providerSession = await json(
+      const stripeSession = await json(
         await fetch("https://api.stripe.com/v1/checkout/sessions", {
           method: "POST",
           headers: {
@@ -158,7 +231,7 @@ export const createCheckout = async (req, res) => {
           plan,
           price.currency.toUpperCase(),
           price.amount,
-          providerSession.id,
+          stripeSession.id,
           trialAvailable,
         ],
       );
@@ -166,139 +239,106 @@ export const createCheckout = async (req, res) => {
       log("STRIPE CHECKOUT CREATED", {
         organizationId: org.id,
         plan,
-        checkoutId: providerSession.id,
+        checkoutId: stripeSession.id,
       });
+
+      return handleSuccess(
+        res,
+        200,
+        "Checkout created",
+        {
+          provider: "stripe",
+          checkoutUrl: stripeSession.url,
+          checkoutId: stripeSession.id,
+        },
+        fn,
+      );
     }
 
     // ---------------- RAZORPAY ----------------
-    else {
-      const keyId = process.env.RAZORPAY_KEY_ID?.trim();
-      const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
 
-      if (!keyId || !keySecret) {
-        return handleError(
-          res,
-          503,
-          "Razorpay is not configured on the server",
-          null,
-          fn,
-        );
-      }
+    const { keyId, auth, mode } = getRazorpayCredentials();
+    const planId = process.env[`RAZORPAY_${plan}_PLAN_ID`]?.trim();
 
-      const planId = process.env[`RAZORPAY_${plan}_PLAN_ID`]?.trim();
-
-      if (!planId) {
-        return handleError(
-          res,
-          503,
-          `Configure RAZORPAY_${plan}_PLAN_ID in the backend environment`,
-          null,
-          fn,
-        );
-      }
-
-      log("RAZORPAY CREDENTIAL CONFIGURATION", {
-        keyId,
-        secretLoaded: Boolean(keySecret),
-        secretLength: keySecret.length,
-        planId,
-        plan,
-        expectedAmount: price.amount,
-      });
-
-      const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
-
-      // Fetch and validate Razorpay plan.
-      const razorpayPlan = await json(
-        await fetch(`https://api.razorpay.com/v1/plans/${planId}`, {
-          headers: {
-            Authorization: `Basic ${auth}`,
-          },
-        }),
+    if (!planId) {
+      return handleError(
+        res,
+        503,
+        `Configure RAZORPAY_${plan}_PLAN_ID in backend environment`,
+        null,
+        fn,
       );
-
-      log("RAZORPAY PLAN RESPONSE", {
-        planId: razorpayPlan.id,
-        amount: razorpayPlan.item?.amount,
-        currency: razorpayPlan.item?.currency,
-        expectedAmount: price.amount,
-      });
-
-      if (
-        Number(razorpayPlan.item?.amount) !== price.amount ||
-        razorpayPlan.item?.currency !== "INR"
-      ) {
-        throw new Error(
-          `Razorpay ${plan} plan mismatch. Expected INR ${
-            price.amount / 100
-          }, received INR ${(Number(razorpayPlan.item?.amount) || 0) / 100}.`,
-        );
-      }
-
-      // Create subscription.
-      providerSession = await json(
-        await fetch("https://api.razorpay.com/v1/subscriptions", {
-          method: "POST",
-          headers: {
-            Authorization: `Basic ${auth}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            plan_id: planId,
-            total_count: 120,
-            quantity: 1,
-            customer_notify: 1,
-            notes: {
-              organizationId: org.id,
-              plan,
-              companyName: org.company_name,
-            },
-          }),
-        }),
-      );
-
-      log("RAZORPAY SUBSCRIPTION CREATED", {
-        organizationId: org.id,
-        subscriptionId: providerSession.id,
-        planId,
-        plan,
-        status: providerSession.status,
-        keyId,
-      });
-
-      const insertResult = await pool.query(
-        `INSERT INTO organization_subscriptions
-         (organization_id, provider, plan, status, currency, amount,
-          provider_subscription_id, trial_ends_at)
-         VALUES ($1, 'razorpay', $2, 'pending', 'INR', $3, $4, NULL)
-         RETURNING id, organization_id, provider_subscription_id, plan, amount`,
-        [org.id, plan, price.amount, providerSession.id],
-      );
-
-      log("RAZORPAY SUBSCRIPTION SAVED IN DATABASE", {
-        ...insertResult.rows[0],
-      });
     }
+
+    const razorpayPlan = await json(
+      await fetch(
+        `https://api.razorpay.com/v1/plans/${encodeURIComponent(planId)}`,
+        {
+          headers: { Authorization: `Basic ${auth}` },
+        },
+      ),
+    );
+
+    if (
+      Number(razorpayPlan.item?.amount) !== price.amount ||
+      razorpayPlan.item?.currency !== "INR"
+    ) {
+      throw new Error(
+        `Razorpay ${plan} plan mismatch. Expected INR ${price.amount / 100}.`,
+      );
+    }
+
+    const razorpaySubscription = await json(
+      await fetch("https://api.razorpay.com/v1/subscriptions", {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${auth}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          plan_id: planId,
+          total_count: 120,
+          quantity: 1,
+          customer_notify: 1,
+          notes: {
+            organizationId: String(org.id),
+            plan,
+            companyName: org.company_name,
+          },
+        }),
+      }),
+    );
+
+    await pool.query(
+      `INSERT INTO organization_subscriptions
+       (organization_id, provider, plan, status, currency, amount,
+        provider_subscription_id, trial_ends_at)
+       VALUES ($1, 'razorpay', $2, 'pending', 'INR', $3, $4, NULL)`,
+      [org.id, plan, price.amount, razorpaySubscription.id],
+    );
+
+    log("RAZORPAY SUBSCRIPTION CREATED", {
+      organizationId: org.id,
+      subscriptionId: razorpaySubscription.id,
+      planId,
+      plan,
+      status: razorpaySubscription.status,
+      mode,
+    });
 
     return handleSuccess(
       res,
       200,
       "Checkout created",
-      provider === "stripe"
-        ? {
-            provider,
-            checkoutUrl: providerSession.url,
-            checkoutId: providerSession.id,
-          }
-        : {
-            provider,
-            subscriptionId: providerSession.id,
-            keyId: process.env.RAZORPAY_KEY_ID?.trim(),
-          },
+      {
+        provider: "razorpay",
+        subscriptionId: razorpaySubscription.id,
+        keyId,
+      },
       fn,
     );
   } catch (error) {
-    console.error("[PAYMENT DEBUG] CREATE CHECKOUT FAILED", error);
+    console.error("[PAYMENT] CREATE CHECKOUT FAILED", error);
 
     return handleError(
       res,
@@ -318,33 +358,15 @@ export const verifyRazorpayPayment = async (req, res) => {
   const fn = "verifyRazorpayPayment";
 
   try {
-    const {
-      razorpay_payment_id,
-      razorpay_subscription_id,
-      razorpay_signature,
-    } = req.body || {};
+    const paymentId = String(req.body?.razorpay_payment_id || "").trim();
 
-    const keyId = process.env.RAZORPAY_KEY_ID?.trim();
-    const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+    const callbackSubscriptionId = String(
+      req.body?.razorpay_subscription_id || "",
+    ).trim();
 
-    log("RAZORPAY VERIFICATION STARTED", {
-      organizationId: req.organizationId,
-      userId: req.userId,
-      paymentId: razorpay_payment_id,
-      checkoutSubscriptionId: razorpay_subscription_id,
-      signatureReceived: Boolean(razorpay_signature),
-      signatureLength: razorpay_signature?.length,
-      keyId,
-      secretLoaded: Boolean(keySecret),
-      secretLength: keySecret?.length,
-    });
+    const receivedSignature = String(req.body?.razorpay_signature || "").trim();
 
-    // 1. Validate request data
-    if (
-      !razorpay_payment_id ||
-      !razorpay_subscription_id ||
-      !razorpay_signature
-    ) {
+    if (!paymentId || !callbackSubscriptionId || !receivedSignature) {
       return handleError(
         res,
         400,
@@ -354,23 +376,7 @@ export const verifyRazorpayPayment = async (req, res) => {
       );
     }
 
-    // 2. Validate credentials
-    if (!keyId || !keySecret) {
-      return handleError(
-        res,
-        503,
-        "Razorpay credentials are missing",
-        null,
-        fn,
-      );
-    }
-
-    // 3. Validate signature format before any crypto work
-    if (!/^[a-fA-F0-9]{64}$/.test(razorpay_signature)) {
-      log("INVALID SIGNATURE FORMAT", {
-        receivedLength: razorpay_signature.length,
-      });
-
+    if (!/^[a-fA-F0-9]{64}$/.test(receivedSignature)) {
       return handleError(
         res,
         400,
@@ -380,8 +386,24 @@ export const verifyRazorpayPayment = async (req, res) => {
       );
     }
 
-    // 4. Find the subscription in our database.
-    //    Never trust the client-provided subscription ID without this lookup.
+    if (!req.organizationId) {
+      return handleError(res, 401, "Unauthorized", null, fn);
+    }
+
+    const { auth, keySecret, mode, keyId } = getRazorpayCredentials();
+
+    log("RAZORPAY VERIFICATION STARTED", {
+      organizationId: req.organizationId,
+      paymentId,
+      callbackSubscriptionId,
+      mode,
+      keyIdPrefix: keyId.slice(0, 12) + "...",
+      secretLength: keySecret.length,
+    });
+
+    // 1. Find the subscription belonging to this organization.
+    // The database value is the authoritative subscription ID.
+
     const subscriptionResult = await pool.query(
       `SELECT
          id,
@@ -398,23 +420,10 @@ export const verifyRazorpayPayment = async (req, res) => {
          AND provider_subscription_id = $2
        ORDER BY created_at DESC
        LIMIT 1`,
-      [req.organizationId, razorpay_subscription_id],
+      [req.organizationId, callbackSubscriptionId],
     );
 
     const subscriptionRecord = subscriptionResult.rows[0];
-
-    log("DATABASE SUBSCRIPTION LOOKUP", {
-      found: Boolean(subscriptionRecord),
-      rowCount: subscriptionResult.rowCount,
-      organizationId: req.organizationId,
-      checkoutSubscriptionId: razorpay_subscription_id,
-      databaseSubscriptionId: subscriptionRecord?.provider_subscription_id,
-      databasePlan: subscriptionRecord?.plan,
-      databaseAmount: subscriptionRecord?.amount,
-      databaseCurrency: subscriptionRecord?.currency,
-      databaseStatus: subscriptionRecord?.status,
-      databaseRowId: subscriptionRecord?.id,
-    });
 
     if (!subscriptionRecord) {
       return handleError(
@@ -426,87 +435,134 @@ export const verifyRazorpayPayment = async (req, res) => {
       );
     }
 
-    // 5. CRITICAL: Razorpay signs the payload using the subscription ID
-    //    that was created on their side. We MUST use the DB-stored
-    //    provider_subscription_id (not the client value) to build the
-    //    HMAC payload, and they must match.
-    if (
-      String(razorpay_subscription_id) !==
-      String(subscriptionRecord.provider_subscription_id)
-    ) {
-      log("SUBSCRIPTION ID MISMATCH", {
-        checkoutSubscriptionId: razorpay_subscription_id,
-        databaseSubscriptionId: subscriptionRecord.provider_subscription_id,
-      });
+    const storedSubscriptionId = String(
+      subscriptionRecord.provider_subscription_id,
+    );
 
+    if (storedSubscriptionId !== callbackSubscriptionId) {
       return handleError(
         res,
         400,
-        "Subscription ID mismatch between checkout and database",
+        "Subscription ID does not match our records",
         null,
         fn,
       );
     }
 
-    // 6. Generate expected HMAC signature.
-    //    Format: payment_id|subscription_id
-    const signaturePayload = `${razorpay_payment_id}|${subscriptionRecord.provider_subscription_id}`;
+    // 2. Verify using the subscription ID stored in our database.
+    // Razorpay subscription signature:
+    // HMAC-SHA256(payment_id + "|" + subscription_id, key_secret)
 
-    const generatedSignature = crypto
-      .createHmac("sha256", keySecret)
-      .update(signaturePayload, "utf8")
-      .digest("hex");
+    const signaturePayload = `${paymentId}|${storedSubscriptionId}`;
 
-    const receivedBuffer = Buffer.from(razorpay_signature, "hex");
-    const generatedBuffer = Buffer.from(generatedSignature, "hex");
-
-    const signaturesMatch =
-      receivedBuffer.length === generatedBuffer.length &&
-      crypto.timingSafeEqual(receivedBuffer, generatedBuffer);
-
-    log("RAZORPAY HMAC VERIFICATION RESULT", {
-      paymentId: razorpay_payment_id,
-      databaseSubscriptionId: subscriptionRecord.provider_subscription_id,
-      checkoutSubscriptionId: razorpay_subscription_id,
+    const signatureValid = verifyHmac(
       signaturePayload,
-      generatedSignatureLength: generatedSignature.length,
-      receivedSignatureLength: razorpay_signature.length,
-      signaturesMatch,
-      generatedSignaturePrefix: generatedSignature.slice(0, 8),
-      receivedSignaturePrefix: razorpay_signature.slice(0, 8),
-      generatedSignatureSuffix: generatedSignature.slice(-8),
-      receivedSignatureSuffix: razorpay_signature.slice(-8),
-      keyId,
-      secretLength: keySecret.length,
+      keySecret,
+      receivedSignature,
+    );
+
+    // TEMP DIAGNOSTIC: compute the expected signature and log first 8 chars.
+    // Remove this block once verification passes.
+    if (!signatureValid) {
+      const expected = crypto
+        .createHmac("sha256", keySecret)
+        .update(signaturePayload)
+        .digest("hex");
+      log("RAZORPAY SIGNATURE DIAGNOSTIC", {
+        payload: signaturePayload,
+        expectedPrefix: expected.slice(0, 8),
+        receivedPrefix: receivedSignature.slice(0, 8),
+        secretLength: keySecret.length,
+        secretPrefix: keySecret.slice(0, 4) + "...",
+        keyIdPrefix: keyId.slice(0, 12) + "...",
+      });
+    }
+
+    log("RAZORPAY SIGNATURE RESULT", {
+      signatureValid,
+      paymentIdLength: paymentId.length,
+      subscriptionIdLength: storedSubscriptionId.length,
+      mode,
     });
 
-    if (!signaturesMatch) {
-      console.error("[PAYMENT DEBUG] RAZORPAY SIGNATURE MISMATCH", {
-        paymentId: razorpay_payment_id,
-        checkoutSubscriptionId: razorpay_subscription_id,
-        databaseSubscriptionId: subscriptionRecord.provider_subscription_id,
-        keyId,
-        secretLength: keySecret.length,
-      });
-
+    if (!signatureValid) {
       return handleError(
         res,
         400,
-        "Invalid Razorpay payment signature",
+        "Invalid Razorpay payment signature. Confirm RAZORPAY_KEY_SECRET matches RAZORPAY_KEY_ID and belongs to the same Razorpay account that created this subscription.",
         null,
         fn,
       );
     }
 
-    log("RAZORPAY SIGNATURE VERIFIED SUCCESSFULLY");
+    // 3. Fetch payment from Razorpay.
 
-    // 7. Fetch subscription from Razorpay to confirm status.
-    const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+    const paymentData = await json(
+      await fetch(
+        `https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`,
+        {
+          headers: {
+            Authorization: `Basic ${auth}`,
+          },
+        },
+      ),
+    );
+
+    if (paymentData.id !== paymentId) {
+      return handleError(res, 400, "Razorpay payment ID mismatch", null, fn);
+    }
+
+    if (
+      paymentData.subscription_id &&
+      paymentData.subscription_id !== storedSubscriptionId
+    ) {
+      return handleError(
+        res,
+        400,
+        "Payment does not belong to this subscription",
+        null,
+        fn,
+      );
+    }
+
+    log("RAZORPAY PAYMENT DETAILS", {
+      paymentId: paymentData.id,
+      status: paymentData.status,
+      amount: paymentData.amount,
+      currency: paymentData.currency,
+      method: paymentData.method,
+      subscriptionId: paymentData.subscription_id || null,
+    });
+
+    if (paymentData.status !== "captured") {
+      return handleError(
+        res,
+        400,
+        `Payment is not captured. Current status: ${paymentData.status}`,
+        null,
+        fn,
+      );
+    }
+
+    if (
+      Number(paymentData.amount) !== Number(subscriptionRecord.amount) ||
+      paymentData.currency !== subscriptionRecord.currency
+    ) {
+      return handleError(
+        res,
+        400,
+        "Payment amount or currency does not match the subscription",
+        null,
+        fn,
+      );
+    }
+
+    // 4. Fetch subscription from Razorpay.
 
     const razorpaySubscription = await json(
       await fetch(
         `https://api.razorpay.com/v1/subscriptions/${encodeURIComponent(
-          subscriptionRecord.provider_subscription_id,
+          storedSubscriptionId,
         )}`,
         {
           headers: {
@@ -516,19 +572,7 @@ export const verifyRazorpayPayment = async (req, res) => {
       ),
     );
 
-    log("RAZORPAY SUBSCRIPTION API RESPONSE", {
-      id: razorpaySubscription.id,
-      status: razorpaySubscription.status,
-      planId: razorpaySubscription.plan_id,
-      customerId: razorpaySubscription.customer_id,
-      currentStart: razorpaySubscription.current_start,
-      currentEnd: razorpaySubscription.current_end,
-      authAttempts: razorpaySubscription.auth_attempts,
-    });
-
-    if (
-      razorpaySubscription.id !== subscriptionRecord.provider_subscription_id
-    ) {
+    if (razorpaySubscription.id !== storedSubscriptionId) {
       return handleError(
         res,
         400,
@@ -538,7 +582,29 @@ export const verifyRazorpayPayment = async (req, res) => {
       );
     }
 
-    // 8. Only activate when Razorpay reports the subscription as active.
+    const expectedPlanId =
+      process.env[`RAZORPAY_${subscriptionRecord.plan}_PLAN_ID`]?.trim();
+
+    if (expectedPlanId && razorpaySubscription.plan_id !== expectedPlanId) {
+      return handleError(
+        res,
+        400,
+        "Razorpay subscription plan does not match the selected plan",
+        null,
+        fn,
+      );
+    }
+
+    log("RAZORPAY SUBSCRIPTION STATUS", {
+      subscriptionId: razorpaySubscription.id,
+      status: razorpaySubscription.status,
+      planId: razorpaySubscription.plan_id,
+      customerIdPresent: Boolean(razorpaySubscription.customer_id),
+    });
+
+    // 5. A successful checkout verification does not necessarily mean
+    // the recurring subscription is already active.
+
     if (razorpaySubscription.status !== "active") {
       await pool.query(
         `UPDATE organization_subscriptions
@@ -553,16 +619,10 @@ export const verifyRazorpayPayment = async (req, res) => {
         ],
       );
 
-      log("RAZORPAY PAYMENT VERIFIED BUT SUBSCRIPTION NOT ACTIVE", {
-        subscriptionId: razorpaySubscription.id,
-        status: razorpaySubscription.status,
-        organizationId: req.organizationId,
-      });
-
       return handleSuccess(
         res,
         200,
-        "Payment signature verified. Subscription is not active yet.",
+        "Payment verified. Waiting for subscription activation.",
         {
           verified: true,
           activated: false,
@@ -573,7 +633,8 @@ export const verifyRazorpayPayment = async (req, res) => {
       );
     }
 
-    // 9. Activate subscription and organization plan transactionally.
+    // 6. Activate subscription atomically.
+
     const client = await pool.connect();
 
     try {
@@ -601,24 +662,25 @@ export const verifyRazorpayPayment = async (req, res) => {
 
       await client.query(
         `UPDATE organizations
-         SET plan = $1, updated_at = NOW()
+         SET plan = $1,
+             updated_at = NOW()
          WHERE id = $2`,
         [subscriptionRecord.plan, req.organizationId],
       );
 
       await client.query("COMMIT");
-
-      log("RAZORPAY SUBSCRIPTION ACTIVATED", {
-        organizationId: req.organizationId,
-        plan: subscriptionRecord.plan,
-        subscriptionId: razorpaySubscription.id,
-      });
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
     } finally {
       client.release();
     }
+
+    log("RAZORPAY SUBSCRIPTION ACTIVATED", {
+      organizationId: req.organizationId,
+      subscriptionId: storedSubscriptionId,
+      plan: subscriptionRecord.plan,
+    });
 
     return handleSuccess(
       res,
@@ -633,7 +695,7 @@ export const verifyRazorpayPayment = async (req, res) => {
       fn,
     );
   } catch (error) {
-    console.error("[PAYMENT DEBUG] RAZORPAY VERIFICATION FAILED", error);
+    console.error("[PAYMENT] RAZORPAY VERIFICATION FAILED", error);
 
     return handleError(
       res,
@@ -688,7 +750,7 @@ export const getSubscriptionStatus = async (req, res) => {
       fn,
     );
   } catch (error) {
-    console.error("[PAYMENT DEBUG] GET SUBSCRIPTION STATUS FAILED", error);
+    console.error("[PAYMENT] GET SUBSCRIPTION STATUS FAILED", error);
 
     return handleError(
       res,
@@ -701,7 +763,7 @@ export const getSubscriptionStatus = async (req, res) => {
 };
 
 // ======================================================
-// ACTIVATE SUBSCRIPTION - SHARED BY WEBHOOKS
+// SHARED SUBSCRIPTION ACTIVATION
 // ======================================================
 
 const activateSubscription = async ({
@@ -726,9 +788,9 @@ const activateSubscription = async ({
 
   const client = await pool.connect();
 
-  await client.query("BEGIN");
-
   try {
+    await client.query("BEGIN");
+
     const updateResult = await client.query(
       `UPDATE organization_subscriptions
        SET status = $1,
@@ -744,7 +806,10 @@ const activateSubscription = async ({
          WHERE organization_id = $7
            AND provider = $8
            AND plan = $9
-           AND (provider_subscription_id = $2 OR provider_subscription_id IS NULL)
+           AND (
+             provider_subscription_id = $2
+             OR provider_subscription_id IS NULL
+           )
          ORDER BY created_at DESC
          LIMIT 1
        )`,
@@ -770,7 +835,7 @@ const activateSubscription = async ({
       rowsUpdated: updateResult.rowCount,
     });
 
-    if (["active", "trialing", "authenticated"].includes(status)) {
+    if (["active", "trialing"].includes(status)) {
       await client.query(
         `UPDATE organizations
          SET plan = $1, updated_at = NOW()
@@ -783,7 +848,9 @@ const activateSubscription = async ({
       ["canceled", "cancelled", "unpaid", "past_due", "halted"].includes(status)
     ) {
       await client.query(
-        "UPDATE organizations SET plan = 'FREE', updated_at = NOW() WHERE id = $1",
+        `UPDATE organizations
+         SET plan = 'FREE', updated_at = NOW()
+         WHERE id = $1`,
         [organizationId],
       );
     }
@@ -804,52 +871,80 @@ const activateSubscription = async ({
 export const stripeWebhook = async (req, res) => {
   const secret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
 
-  if (!secret) {
+  if (!secret || secret.includes("replace_me")) {
     return res.status(503).send("Stripe webhook is not configured");
   }
 
-  // NOTE: This requires express.raw({ type: "application/json" }) on the route
-  // so that req.body is a Buffer.
-  const rawBody = Buffer.isBuffer(req.body)
-    ? req.body
-    : Buffer.from(req.body || "");
+  let rawBody;
 
-  const signature = req.headers["stripe-signature"] || "";
+  try {
+    rawBody = getRawBody(req);
+  } catch (error) {
+    console.error("[PAYMENT] STRIPE WEBHOOK BODY ERROR", error.message);
+    return res.status(400).send("Raw webhook body is required");
+  }
 
-  const parts = Object.fromEntries(
-    signature.split(",").map((part) => {
-      const idx = part.indexOf("=");
-      return [part.slice(0, idx), part.slice(idx + 1)];
-    }),
-  );
+  const signatureHeader = req.headers["stripe-signature"];
 
-  const timestamp = parts.t;
+  if (!signatureHeader) {
+    return res.status(400).send("Missing Stripe signature");
+  }
+
+  const signatureParts = String(signatureHeader)
+    .split(",")
+    .map((part) => part.trim());
+
+  const timestampPart = signatureParts.find((part) => part.startsWith("t="));
+
+  const v1Signatures = signatureParts
+    .filter((part) => part.startsWith("v1="))
+    .map((part) => part.slice(3));
+
+  const timestamp = timestampPart?.slice(2);
+
+  if (
+    !timestamp ||
+    !Number.isFinite(Number(timestamp)) ||
+    Math.abs(Date.now() / 1000 - Number(timestamp)) >= 300
+  ) {
+    return res.status(400).send("Invalid Stripe timestamp");
+  }
 
   const expected = crypto
     .createHmac("sha256", secret)
-    .update(`${timestamp}.${rawBody.toString()}`)
-    .digest("hex");
+    .update(Buffer.concat([Buffer.from(`${timestamp}.`, "utf8"), rawBody]))
+    .digest();
 
-  const valid =
-    timestamp &&
-    Math.abs(Date.now() / 1000 - Number(timestamp)) < 300 &&
-    (parts.v1 || "")
-      .split(" ")
-      .some(
-        (sig) =>
-          sig.length === expected.length &&
-          crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected)),
-      );
+  const valid = v1Signatures.some((signature) => {
+    if (!/^[a-fA-F0-9]{64}$/.test(signature)) {
+      return false;
+    }
+
+    const received = Buffer.from(signature, "hex");
+
+    return (
+      expected.length === received.length &&
+      crypto.timingSafeEqual(expected, received)
+    );
+  });
 
   if (!valid) {
     return res.status(400).send("Invalid Stripe signature");
   }
 
-  const event = JSON.parse(rawBody.toString());
+  let event;
+
+  try {
+    event = JSON.parse(rawBody.toString("utf8"));
+  } catch {
+    return res.status(400).send("Invalid webhook payload");
+  }
 
   try {
     const seen = await pool.query(
-      "SELECT 1 FROM payment_webhook_events WHERE provider = $1 AND event_id = $2",
+      `SELECT 1
+       FROM payment_webhook_events
+       WHERE provider = $1 AND event_id = $2`,
       ["stripe", event.id],
     );
 
@@ -859,16 +954,25 @@ export const stripeWebhook = async (req, res) => {
 
     const object = event.data?.object || {};
     const metadata = object.metadata || {};
+
     const orgId = metadata.organizationId || object.client_reference_id;
     const plan = String(metadata.plan || "").toUpperCase();
 
     if (event.type === "checkout.session.completed" && object.subscription) {
+      const stripeSecret = process.env.STRIPE_SECRET_KEY?.trim();
+
+      if (!stripeSecret || stripeSecret.includes("replace_me")) {
+        throw new Error("Stripe API secret is not configured");
+      }
+
       const stripeSubscription = await json(
         await fetch(
-          `https://api.stripe.com/v1/subscriptions/${object.subscription}`,
+          `https://api.stripe.com/v1/subscriptions/${encodeURIComponent(
+            object.subscription,
+          )}`,
           {
             headers: {
-              Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY?.trim()}`,
+              Authorization: `Bearer ${stripeSecret}`,
             },
           },
         ),
@@ -903,7 +1007,8 @@ export const stripeWebhook = async (req, res) => {
       await pool.query(
         `UPDATE organization_subscriptions
          SET status = 'past_due', updated_at = NOW()
-         WHERE provider = 'stripe' AND provider_subscription_id = $1`,
+         WHERE provider = 'stripe'
+           AND provider_subscription_id = $1`,
         [object.subscription],
       );
     }
@@ -917,7 +1022,7 @@ export const stripeWebhook = async (req, res) => {
 
     return res.json({ received: true });
   } catch (error) {
-    console.error("[PAYMENT DEBUG] STRIPE WEBHOOK FAILED", error);
+    console.error("[PAYMENT] STRIPE WEBHOOK FAILED", error);
     return res.status(500).send("Webhook processing failed");
   }
 };
@@ -933,35 +1038,42 @@ export const razorpayWebhook = async (req, res) => {
     return res.status(503).send("Razorpay webhook is not configured");
   }
 
-  // NOTE: This requires express.raw({ type: "application/json" }) on the route
-  // so that req.body is a Buffer.
-  const rawBody = Buffer.isBuffer(req.body)
-    ? req.body
-    : Buffer.from(req.body || "");
+  let rawBody;
 
-  const expected = crypto
-    .createHmac("sha256", secret)
-    .update(rawBody)
-    .digest("hex");
+  try {
+    rawBody = getRawBody(req);
+  } catch (error) {
+    console.error("[PAYMENT] RAZORPAY WEBHOOK BODY ERROR", error.message);
+    return res.status(400).send("Raw webhook body is required");
+  }
 
   const signature = req.headers["x-razorpay-signature"] || "";
 
-  if (
-    signature.length !== expected.length ||
-    !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
-  ) {
+  const valid = verifyHmac(rawBody, secret, signature);
+
+  if (!valid) {
     return res.status(400).send("Invalid Razorpay signature");
   }
 
-  const event = JSON.parse(rawBody.toString());
+  let event;
+
+  try {
+    event = JSON.parse(rawBody.toString("utf8"));
+  } catch {
+    return res.status(400).send("Invalid webhook payload");
+  }
 
   try {
     const eventId =
       req.headers["x-razorpay-event-id"] ||
-      `${event.event}:${event.payload?.subscription?.entity?.id || event.created_at}`;
+      `${event.event}:${
+        event.payload?.subscription?.entity?.id || event.created_at
+      }`;
 
     const seen = await pool.query(
-      "SELECT 1 FROM payment_webhook_events WHERE provider = $1 AND event_id = $2",
+      `SELECT 1
+       FROM payment_webhook_events
+       WHERE provider = $1 AND event_id = $2`,
       ["razorpay", String(eventId)],
     );
 
@@ -1001,6 +1113,7 @@ export const razorpayWebhook = async (req, res) => {
           plan,
           provider: "razorpay",
           subscriptionId: subscription.id,
+          customerId: subscription.customer_id,
           periodStart: subscription.current_start,
           periodEnd: subscription.current_end,
           status,
@@ -1017,7 +1130,7 @@ export const razorpayWebhook = async (req, res) => {
 
     return res.json({ received: true });
   } catch (error) {
-    console.error("[PAYMENT DEBUG] RAZORPAY WEBHOOK FAILED", error);
+    console.error("[PAYMENT] RAZORPAY WEBHOOK FAILED", error);
     return res.status(500).send("Webhook processing failed");
   }
 };

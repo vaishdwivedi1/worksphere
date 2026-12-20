@@ -15,7 +15,6 @@ router.post(APIPATHS.createPaymentCheckout, verifyToken, createCheckout);
 
 router.get(APIPATHS.getSubscriptionStatus, verifyToken, getSubscriptionStatus);
 
-// Razorpay payment signature verification
 router.post("/v1/payments/razorpay/verify", verifyToken, verifyRazorpayPayment);
 
 export default router;
