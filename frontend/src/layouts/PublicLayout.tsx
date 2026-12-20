@@ -1,9 +1,12 @@
 import { ChevronRight } from "lucide-react";
 import React from "react";
+import STATICPATHS from "../utils/STATICPATHS";
+import { useNavigate } from "react-router-dom";
 
 const PublicLayout: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const navigate = useNavigate();
   return (
     <div className="min-h-screen bg-primary flex flex-col overflow-y-scroll h-[100dvh]">
       {/* Header */}
@@ -15,28 +18,10 @@ const PublicLayout: React.FC<{ children: React.ReactNode }> = ({
           <span className="text-heading">WorkSphere</span>
         </div>
         <div className="flex items-center gap-4 text-sm font-medium">
-          <a
-            href="#"
-            className="text-secondary hover:text-link transition-colors"
+          <button
+            onClick={() => navigate(STATICPATHS.registerOrganization)}
+            className="btn-primary px-5 py-2.5 rounded-xl transition flex items-center gap-1"
           >
-            Features
-          </a>
-          <a
-            href="#"
-            className="text-secondary hover:text-link transition-colors"
-          >
-            Pricing
-          </a>
-          <a
-            href="#"
-            className="text-secondary hover:text-link transition-colors"
-          >
-            About
-          </a>
-          <button className="text-secondary hover:text-link transition-colors">
-            Log in
-          </button>
-          <button className="btn-primary px-5 py-2.5 rounded-xl transition flex items-center gap-1">
             Get Started <ChevronRight size={16} />
           </button>
         </div>
