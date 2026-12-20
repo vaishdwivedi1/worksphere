@@ -23,6 +23,8 @@ import todoRoutes from "./src/routes/todosRoutes.js";
 import ticketRoutes from "./src/routes/ticketRoutes.js";
 import chatRoutes from "./src/routes/chatRoutes.js";
 import salesMarketingRoutes from "./src/routes/salesMarketingRoutes.js";
+import paymentRoutes from "./src/routes/paymentRoutes.js";
+import { stripeWebhook, razorpayWebhook } from "./src/controllers/paymentController.js";
 import registerChatSocket from "./src/sockets/chatSocket.js";
 
 dotenv.config();
@@ -31,8 +33,11 @@ const app = express();
 const allowedOrigins = (process.env.CLIENT_URLS || process.env.CLIENT_URL || "http://localhost:5173").split(",").map((origin) => origin.trim()).filter(Boolean);
 const corsOptions = { origin: allowedOrigins, credentials: true };
 
-app.use(express.json({ limit: "1mb" }));
 app.use(cors(corsOptions));
+// Payment providers require the untouched raw request body for signature verification.
+app.post("/worksphere/api/v1/payments/webhooks/stripe", express.raw({ type: "application/json" }), stripeWebhook);
+app.post("/worksphere/api/v1/payments/webhooks/razorpay", express.raw({ type: "application/json" }), razorpayWebhook);
+app.use(express.json({ limit: "1mb" }));
 
 // ============================================
 // ROUTES — all under /worksphere/api
@@ -51,6 +56,7 @@ app.use("/worksphere/api", todoRoutes);
 app.use("/worksphere/api", ticketRoutes);
 app.use("/worksphere/api", chatRoutes);
 app.use("/worksphere/api", salesMarketingRoutes);
+app.use("/worksphere/api", paymentRoutes);
 
 // Health check
 app.get("/", (req, res) => {
@@ -90,7 +96,9 @@ const startServer = async () => {
     await createTables();
     const salesMarketingSql = await readFile(new URL("./src/postgresData/salesMarketing.sql", import.meta.url), "utf8");
     await pool.query(salesMarketingSql);
-    console.log("PostgreSQL tables initialized (including Sales & Marketing)");
+    const paymentsSql = await readFile(new URL("./src/postgresData/payments.sql", import.meta.url), "utf8");
+    await pool.query(paymentsSql);
+    console.log("PostgreSQL tables initialized (including Sales & Marketing and Payments)");
 
     await connectMongoDB();
 

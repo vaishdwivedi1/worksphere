@@ -18,9 +18,9 @@ const Home = () => {
           All-in-one platform
         </span>
         <h1 className="text-4xl md:text-5xl lg:text-6xl font-extrabold leading-tight text-text-heading">
-          Task / Employee / Campaign / Leads Management
+          Task / Employee / Campaign / Leads
           <span className="text-text-link block mt-2 text-blue-900">
-            unified for your team
+            Management Unified for your Team
           </span>
         </h1>
         <p className="text-text-tertiary text-lg md:text-xl mt-4 max-w-2xl mx-auto">
@@ -34,16 +34,13 @@ const Home = () => {
           >
             Get started <ArrowRight size={18} />
           </button>
-          <button className="bg-bg-card border border-border-primary text-text-secondary px-8 py-3.5 rounded-xl hover:border-text-link transition flex items-center gap-2 font-medium shadow-sm">
-            <Users size={18} /> Create your org
-          </button>
         </div>
         <div className="mt-8 flex flex-wrap justify-center gap-6 text-sm text-text-tertiary">
           <span className="flex items-center gap-1">
-            <Check size={16} className="text-text-link" /> No credit card
+            <Check size={16} className="text-text-link" /> Secure checkout
           </span>
           <span className="flex items-center gap-1">
-            <Check size={16} className="text-text-link" /> 14-day trial on Pro
+            <Check size={16} className="text-text-link" /> 14-day trial on paid plans
           </span>
           <span className="flex items-center gap-1">
             <Check size={16} className="text-text-link" /> Cancel anytime
@@ -92,7 +89,7 @@ const Home = () => {
                 <span>Community support</span>
               </li>
             </ul>
-            <button className="btn-secondary mt-8 w-full font-medium py-2.5 rounded-xl transition">
+            <button onClick={() => navigate(`${STATICPATHS.registerOrganization}?plan=FREE`)} className="btn-secondary mt-8 w-full font-medium py-2.5 rounded-xl transition">
               Get started
             </button>
           </div>
@@ -144,7 +141,7 @@ const Home = () => {
                 <span>Priority email support</span>
               </li>
             </ul>
-            <button className="btn-primary mt-8 w-full font-medium py-2.5 rounded-xl shadow-md transition">
+            <button onClick={() => navigate(`${STATICPATHS.registerOrganization}?plan=PRO`)} className="btn-primary mt-8 w-full font-medium py-2.5 rounded-xl shadow-md transition">
               Start 14-day trial
             </button>
           </div>
@@ -197,8 +194,8 @@ const Home = () => {
                 <span>SSO & advanced security</span>
               </li>
             </ul>
-            <button className="btn-secondary mt-8 w-full font-medium py-2.5 rounded-xl transition">
-              Contact sales
+            <button onClick={() => navigate(`${STATICPATHS.registerOrganization}?plan=PREMIUM`)} className="btn-secondary mt-8 w-full font-medium py-2.5 rounded-xl transition">
+              Start 14-day trial
             </button>
           </div>
         </div>

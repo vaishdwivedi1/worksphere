@@ -1,4 +1,8 @@
 const APIPATHS = {
+  // PAYMENTS
+  createPaymentCheckout: "/v1/payments/checkout",
+  getSubscriptionStatus: "/v1/payments/subscription",
+
   // AUTH
   login: "/v1/auth/login",
   forgotPassword: "/v1/auth/forgot-password",

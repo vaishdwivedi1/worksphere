@@ -21,6 +21,8 @@ import TicketDetails from "../components/tickets/TicketDetails";
 import Sprints from "../pages/Sprints";
 import MessagingPage from "../pages/MessagingPage";
 import SalesMarketing from "../pages/SalesMarketing";
+import BillingCheckout from "../pages/BillingCheckout";
+import BillingResult from "../pages/BillingResult";
 
 // ============================================
 // ERROR BOUNDARY
@@ -94,6 +96,7 @@ const Routing = () => {
             element={<RegisterOrganization />}
           />
           <Route path={STATICPATHS.login} element={<Login />} />
+          <Route path="/billing" element={<BillingCheckout />} />
           <Route
             path={STATICPATHS.acceptInvitation}
             element={<AcceptInvitation />}
@@ -126,16 +129,32 @@ const Routing = () => {
             {/* Sales & Marketing CRM */}
             <Route path={STATICPATHS.sales} element={<SalesMarketing />} />
             <Route path={STATICPATHS.leads} element={<SalesMarketing />} />
-            <Route path={STATICPATHS.assignReassign} element={<SalesMarketing />} />
+            <Route
+              path={STATICPATHS.assignReassign}
+              element={<SalesMarketing />}
+            />
             <Route path="/sales/deals" element={<SalesMarketing />} />
-            <Route path={STATICPATHS.salesAnalytics} element={<SalesMarketing />} />
-            <Route path={STATICPATHS.performance} element={<SalesMarketing />} />
+            <Route
+              path={STATICPATHS.salesAnalytics}
+              element={<SalesMarketing />}
+            />
+            <Route
+              path={STATICPATHS.performance}
+              element={<SalesMarketing />}
+            />
             <Route path={STATICPATHS.marketing} element={<SalesMarketing />} />
             <Route path={STATICPATHS.campaigns} element={<SalesMarketing />} />
-            <Route path={STATICPATHS.campaignAnalytics} element={<SalesMarketing />} />
-            <Route path={STATICPATHS.campaignDetails} element={<SalesMarketing />} />
+            <Route
+              path={STATICPATHS.campaignAnalytics}
+              element={<SalesMarketing />}
+            />
+            <Route
+              path={STATICPATHS.campaignDetails}
+              element={<SalesMarketing />}
+            />
           </Route>
           <Route path={STATICPATHS.chat} element={<MessagingPage />} />
+          <Route path="/billing" element={<BillingResult />} />
 
           {/* 404 Route */}
           <Route

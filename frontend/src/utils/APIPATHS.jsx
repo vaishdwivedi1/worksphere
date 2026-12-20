@@ -1,4 +1,8 @@
 const APIPATHS = {
+  // PAYMENTS
+  createPaymentCheckout: "/worksphere/api/v1/payments/checkout",
+  getSubscriptionStatus: "/worksphere/api/v1/payments/subscription",
+
   // AUTH
   verifyOrganization: "/worksphere/api/v1/organization/verify-otp",
   createOrganization: "/worksphere/api/v1/organization/create",

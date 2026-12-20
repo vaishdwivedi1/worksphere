@@ -5,7 +5,7 @@ const PublicLayout: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   return (
-    <div className="min-h-screen bg-primary flex flex-col">
+    <div className="min-h-screen bg-primary flex flex-col overflow-y-scroll h-[100dvh]">
       {/* Header */}
       <header className="px-6 py-4 md:px-12 lg:px-24 flex flex-wrap items-center justify-between bg-primary/80 backdrop-blur-sm sticky top-0 z-10 transition-colors">
         <div className="flex items-center gap-2 text-2xl font-bold">

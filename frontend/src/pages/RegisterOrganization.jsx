@@ -16,12 +16,14 @@ const RegisterOrganization = () => {
 
   const navigate = useNavigate();
   // Form data
+  const initialPlan = new URLSearchParams(window.location.search).get("plan")?.toUpperCase();
+  const selectedPlan = ["FREE", "PRO", "PREMIUM"].includes(initialPlan) ? initialPlan : "FREE";
   const [formData, setFormData] = useState({
     company_name: "",
     owner_name: "",
     owner_email: "",
     company_email: "",
-    plan: "FREE",
+    plan: selectedPlan,
     owner_phone: "",
     password: "",
     confirm_password: "",
@@ -263,7 +265,12 @@ const RegisterOrganization = () => {
           localStorage.setItem("authToken", response.data.token);
           localStorage.setItem("user", JSON.stringify(response.data.user));
         }
-        navigate(STATICPATHS.login);
+        if (formData.plan !== "FREE") {
+          localStorage.setItem("pendingPlan", formData.plan);
+          navigate("/billing");
+        } else {
+          navigate(STATICPATHS.login);
+        }
         setTimeout(() => {
           setFormData({
             company_name: "",

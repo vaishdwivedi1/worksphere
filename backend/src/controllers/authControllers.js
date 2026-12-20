@@ -316,7 +316,7 @@ export const verifyAndCreateOrganization = async (req, res) => {
         owner_email,
         company_email,
         company_logo,
-        plan.toUpperCase(),
+        "FREE",
         owner_phone,
       ],
     );
@@ -370,7 +370,8 @@ export const verifyAndCreateOrganization = async (req, res) => {
         organization: {
           id: organizationId,
           company_name: company_name,
-          plan: plan.toUpperCase(),
+          plan: "FREE",
+          requestedPlan: plan.toUpperCase(),
         },
         token,
       },
